@@ -2,6 +2,32 @@
 # automatically without being listed as a dependency value override.
 global:
   namespace: fiap-games
+  # Serverless notifications (notifications-function, an AWS Lambda). OFF by default so a
+  # plain `helm install` stays zero-config and needs no cloud account: with it off, no
+  # welcome/purchase emails are sent and the admin audit screen simply has no notifications.
+  # To turn it on, deploy notifications-function first, then:
+  #   helm install fiap-games . \
+  #     --set global.aws.enabled=true \
+  #     --set global.aws.queueUrl=<QueueUrl output> \
+  #     --set global.aws.notificationsTable=<NotificationsTableName output> \
+  #     --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
+  #     --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
+  aws:
+    enabled: false
+    region: us-east-1
+    queueUrl: ""
+    notificationsTable: ""
+
+# AWS access keys for the two IAM users notifications-function's stack creates. Never
+# committed: pass them with --set (or a values file outside the repo). Each user can do
+# exactly one thing: the bridge only sqs:SendMessage, the reader only dynamodb GetItem/Query.
+aws:
+  bridge:
+    accessKeyId: ""
+    secretAccessKey: ""
+  reader:
+    accessKeyId: ""
+    secretAccessKey: ""
 
 # Local-only dev defaults. Real values are injected via the Secret templates
 # below (stringData), never hardcoded into a Deployment/ConfigMap manifest —
@@ -27,14 +53,52 @@ postgres:
     payments:
       schema: payments
       password: "payments-dev-password"
-    notifications:
-      schema: notifications
-      password: "notifications-dev-password"
+
+# MongoDB: polyglot persistence for catalog-api's game reviews (schemaless,
+# high-volume). One database + one readWrite user per service, same rule as
+# Postgres' one-schema-one-role. See notes.md (Phase 3 entries).
+mongo:
+  image: mongo:7
+  storage: 1Gi
+  rootUsername: root
+  rootPassword: "mongo-root-dev-password"
+  catalog:
+    database: catalog_reviews
+    username: catalog_role
+    password: "catalog-mongo-dev-password"
+
+# Redis: distributed cache for catalog-api (game lists, USD/BRL quotation,
+# review summaries). No persistence — a restart only costs cache misses.
+redis:
+  image: redis:7-alpine
+  password: "redis-dev-password"
+  maxMemory: 128mb
+
+# Observability, option A (open source): Prometheus scrapes users-api and
+# catalog-api, Grafana shows the dashboard at http://localhost/grafana. Chosen
+# in README.md; see notes.md (Phase 3 entries).
+monitoring:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    scrapeInterval: 5s
+    retention: 6h
+  grafana:
+    image: grafana/grafana:12.4.16
+    adminUser: admin
+    adminPassword: "grafana-dev-password"
 
 rabbitmq:
   image: rabbitmq:3.13-management-alpine
   username: fiap
   password: "rabbitmq-dev-password"
+
+# Kong API Gateway -- the single entry point (replaces ingress-nginx). DB-less,
+# configured by templates/kong/secret.yaml. See notes.md (Kong entry).
+kong:
+  image: kong:3.9
+  # Per-client-IP request ceiling at the gateway, generous on purpose so a
+  # demo or the frontend's own bursts never trip it.
+  rateLimitPerMinute: 600
 
 # Shared symmetric JWT signing secret — every service validates with this
 # same key; only users-api issues tokens. See notes.md 19.
@@ -57,12 +121,6 @@ admin:
 player:
   email: "player@fiapgames.local"
   password: "Player-Dev-2026!"
-
-# Real email delivery is optional and config-toggled (notifications-api's
-# Email:Provider) — this key only matters when that's set to "resend".
-# Empty by default; a real key must be supplied to actually send.
-resend:
-  apiKey: ""
 
 # Real payment gateways are optional and config-toggled (payments-api's
 # PaymentGateway:Providers) — these keys only matter when their provider

@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongo
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: mongo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mongo
+  template:
+    metadata:
+      labels:
+        app: mongo
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mongo
+          image: {{ .Values.mongo.image }}
+          # Cap WiredTiger's cache: it defaults to ~50% of the *node's* RAM,
+          # not the container limit, which would get it OOM-killed here.
+          args: ["--wiredTigerCacheSizeGB", "0.25"]
+          # No capabilities.drop, same reason as postgres/rabbitmq: the
+          # official image's entrypoint chowns the data dir as root before
+          # dropping to the mongodb user internally.
+          securityContext:
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          ports:
+            - containerPort: 27017
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-credentials
+                  key: MONGO_INITDB_ROOT_USERNAME
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-credentials
+                  key: MONGO_INITDB_ROOT_PASSWORD
+            - name: CATALOG_MONGO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-credentials
+                  key: CATALOG_MONGO_PASSWORD
+            - name: CATALOG_MONGO_USER
+              value: {{ .Values.mongo.catalog.username | quote }}
+            - name: CATALOG_MONGO_DB
+              value: {{ .Values.mongo.catalog.database | quote }}
+          volumeMounts:
+            - name: mongo-data
+              mountPath: /data/db
+            - name: init-scripts
+              mountPath: /docker-entrypoint-initdb.d
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+      volumes:
+        - name: mongo-data
+          persistentVolumeClaim:
+            claimName: mongo-data
+        - name: init-scripts
+          configMap:
+            name: mongo-init-scripts
+            defaultMode: 0755

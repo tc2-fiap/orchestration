@@ -1,0 +1,22 @@
+# Prometheus (observability option A). Scrapes the /metrics endpoint that
+# prometheus-net exposes on users-api and catalog-api. Static targets, so no
+# Kubernetes RBAC is needed -- the cluster-wide read access a service-discovery
+# setup would require is deliberately avoided (platform-api is the system's
+# only RBAC, notes.md 75).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: {{ .Values.monitoring.prometheus.scrapeInterval }}
+      evaluation_interval: {{ .Values.monitoring.prometheus.scrapeInterval }}
+    scrape_configs:
+      - job_name: users-api
+        static_configs:
+          - targets: ["users-api:8080"]
+      - job_name: catalog-api
+        static_configs:
+          - targets: ["catalog-api:8080"]

@@ -12,13 +12,13 @@ spec:
   policyTypes:
     - Ingress
 ---
-# The Ingress controller (a different namespace) is the only thing allowed
-# to reach any of the 7 app pods -- matches the path-prefix routing table in
-# ingress.yaml, where all 7 are reachable through it.
+# Kong (same namespace) is the only thing allowed to reach any of the 7 app
+# pods -- matches the routes in templates/kong/secret.yaml, where all 7 are
+# reachable through it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-ingress-nginx
+  name: allow-kong-to-apps
   namespace: {{ .Values.global.namespace }}
 spec:
   podSelector:
@@ -37,15 +37,31 @@ spec:
     - Ingress
   ingress:
     - from:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/component: controller
+              app: kong
       ports:
         - protocol: TCP
           port: 8080
+---
+# Kong itself is the public front door: traffic arrives through the node's
+# hostPort from outside the pod network, so it can't be selected by a pod or
+# namespace label -- allow any source, on the proxy port only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-public-to-kong
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: kong
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000
 ---
 # orders-api calls catalog-api directly (Catalog__BaseUrl) to price each
 # order line item -- the only direct pod-to-pod HTTP call in the system;
@@ -72,8 +88,9 @@ spec:
         - protocol: TCP
           port: 8080
 ---
-# Only the 5 DB-backed services (including their wait-for-postgres init
+# Only the 4 Postgres-backed services (including their wait-for-postgres init
 # container, which shares the pod's own label) may reach Postgres.
+# notifications-api left this list: it reads DynamoDB now and owns no schema.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -96,7 +113,6 @@ spec:
                   - catalog-api
                   - orders-api
                   - payments-api
-                  - notifications-api
       ports:
         - protocol: TCP
           port: 5432
@@ -128,6 +144,117 @@ spec:
                   - payments-api
                   - notifications-api
                   - platform-api
+                  - sqs-bridge
       ports:
         - protocol: TCP
           port: 5672
+---
+# Only catalog-api (reviews) may reach MongoDB.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mongo
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: mongo
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: catalog-api
+      ports:
+        - protocol: TCP
+          port: 27017
+---
+# Only catalog-api (cache) may reach Redis.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: catalog-api
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# Prometheus scrapes /metrics on exactly the two instrumented services. Kong
+# has no route to /metrics, so this is the only way in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - users-api
+          - catalog-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Grafana queries Prometheus; nothing else does.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-grafana-to-prometheus
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: prometheus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: grafana
+      ports:
+        - protocol: TCP
+          port: 9090
+---
+# Grafana is reached only through Kong (/grafana).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kong-to-grafana
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: grafana
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: kong
+      ports:
+        - protocol: TCP
+          port: 3000

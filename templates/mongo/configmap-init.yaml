@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mongo-init-scripts
+  namespace: {{ .Values.global.namespace }}
+data:
+  # Runs once, on first start of an empty data dir, via the official mongo
+  # image's docker-entrypoint-initdb.d hook. Mirrors the Postgres rule of one
+  # role per service: catalog-api gets a user that can only readWrite its own
+  # database, never the root account. The password is not written here — it is
+  # read from an env var sourced from the mongo-credentials Secret.
+  init-catalog-user.sh: |
+    #!/bin/bash
+    set -euo pipefail
+
+    mongosh --quiet \
+      --username "$MONGO_INITDB_ROOT_USERNAME" \
+      --password "$MONGO_INITDB_ROOT_PASSWORD" \
+      --authenticationDatabase admin \
+      --eval '
+        const catalogDb = db.getSiblingDB(process.env.CATALOG_MONGO_DB);
+        catalogDb.createUser({
+          user: process.env.CATALOG_MONGO_USER,
+          pwd: process.env.CATALOG_MONGO_PASSWORD,
+          roles: [{ role: "readWrite", db: process.env.CATALOG_MONGO_DB }]
+        });
+      '

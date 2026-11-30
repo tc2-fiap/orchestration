@@ -2,7 +2,7 @@
 
 # FIAP Games — Orchestration
 
-O chart Helm guarda-chuva do sistema distribuído: infraestrutura compartilhada (PostgreSQL, RabbitMQ), o Ingress e todos os subcharts de serviço.
+O chart Helm guarda-chuva do sistema distribuído: infraestrutura compartilhada (PostgreSQL, RabbitMQ), o API Gateway Kong e todos os subcharts de serviço.
 
 ## Início rápido
 
@@ -24,7 +24,7 @@ kubectl get all -n fiap-games              # + Deployments, Services, ReplicaSet
 kubectl get pods -n fiap-games -w          # ao vivo, atualiza conforme os pods sobem/reiniciam
 ```
 
-Espere 8 pods quando tudo estiver de pé: Postgres, RabbitMQ, os cinco serviços de backend e o frontend — veja `GETTING_STARTED.md` §4 para o que é um resultado saudável vs. não saudável. Cada um tem o label `app=<nome-do-serviço>` (`app=orders-api`, `app=frontend`, etc.), que também é a forma mais rápida de seguir os logs de um serviço ou entrar no shell dele sem digitar o nome completo do pod (o hash no final muda a cada reinício/redeploy):
+Espere 13 pods quando tudo estiver de pé (15 com as notificações AWS opcionais abaixo): Postgres, RabbitMQ, MongoDB, Redis, Prometheus, Grafana, Kong, os quatro serviços de backend sempre ligados (users, catalog, orders, payments) mais o platform-api, e os serviços de backend e o frontend — veja `GETTING_STARTED.md` §4 para o que é um resultado saudável vs. não saudável. Cada um tem o label `app=<nome-do-serviço>` (`app=orders-api`, `app=frontend`, etc.), que também é a forma mais rápida de seguir os logs de um serviço ou entrar no shell dele sem digitar o nome completo do pod (o hash no final muda a cada reinício/redeploy):
 
 ```bash
 kubectl logs -n fiap-games -l app=orders-api --tail=100 -f
@@ -39,16 +39,45 @@ Se tiver o [`k9s`](https://k9scli.io/) instalado, `k9s -n fiap-games` dá um das
 ```
 Chart.yaml        # chart guarda-chuva — depende dos seis subcharts de serviço
 values.yaml        # roles/schemas do Postgres, RabbitMQ, segredo JWT, seed de admin, chave do Resend
-templates/          # namespace, Postgres, RabbitMQ, Ingress, Secrets de admin/resend
+templates/          # namespace, Postgres, RabbitMQ, Kong (config do gateway), Secrets de admin/resend
 kind/               # configuração do cluster local
 charts/             # arquivos de subchart resolvidos (gerados por `helm dependency update`)
 ```
 
 Cada repositório de backend e o frontend possuem seu próprio subchart sob seu próprio diretório `k8s/`; este repositório apenas os compõe.
 
+## API Gateway (Kong)
+
+O Kong é o único ponto de entrada do sistema (`templates/kong/`), em modo sem banco: rotas e políticas são um arquivo declarativo, renderizado no Secret `kong-declarative-config`, versionado aqui. Ele valida o JWT (HS256, mesmo segredo de assinatura do `users-api`) em toda rota `/api/*`, exceto `/api/users/{config,register,login}` e `/api/payments/webhooks`, e então roteia ao serviço certo; os serviços continuam validando o token por conta própria. Também aplica limite de requisições por IP e um id de correlação. Ver `../documentation/spec/notes.md` 99.
+
+## Observabilidade — opção A (Prometheus + Grafana)
+
+**Stack escolhida: código aberto, Prometheus + Grafana, implantada por manifestos Kubernetes** (`templates/monitoring/`), e não um APM gerenciado. O `users-api` e o `catalog-api` expõem métricas Prometheus (`prometheus-net`, `/metrics`, acessível só pelo Prometheus: o Kong não tem rota para ele e uma NetworkPolicy garante isso). O Prometheus coleta ambos a cada 5 s; o Grafana já vem com o datasource e o dashboard **FIAP Games — HTTP** provisionados (`files/dashboards/fiap-games-http.json`): taxa de requisições (total, por serviço, por status code), latência p50/p95/p99 e taxa de erros 5xx.
+
+Abra em `http://localhost/grafana` (usuário `admin`, senha `monitoring.grafana.adminPassword` no `values.yaml`). O Prometheus em si não é exposto; para consultas avulsas: `kubectl port-forward -n fiap-games svc/prometheus 9090`. Ver `../documentation/spec/notes.md` 101.
+
+## Persistência poliglota e cache
+
+`templates/mongo/` (MongoDB, avaliações de jogos do `catalog-api`) e `templates/redis/` (cache distribuído do `catalog-api`), cada um acessível só pelo `catalog-api`. Ver `../documentation/spec/notes.md` 100.
+
+## Notificações serverless (opcional, AWS)
+
+Os e-mails de boas-vindas e de compra são enviados por uma AWS Lambda, a [`notifications-function`](https://github.com/tc2-fiap/notifications-function), alimentada a partir do RabbitMQ pelo `sqs-bridge`. Ela exige uma conta AWS, então vem **desligada por padrão**: um `helm install` simples funciona sem conta na nuvem, não envia e-mails e apenas não tem notificações na tela de auditoria do admin. Para ligar, implante primeiro a stack SAM daquele repositório (o README dele é o passo a passo) e então:
+
+```bash
+helm install fiap-games . \
+  --set global.aws.enabled=true \
+  --set global.aws.queueUrl=<saída QueueUrl> \
+  --set global.aws.notificationsTable=<saída NotificationsTableName> \
+  --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
+  --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
+```
+
+Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git — use `--set` ou um arquivo de valores fora do repositório. Um valor ausente falha na renderização com uma mensagem dizendo qual. Isso acrescenta dois pods (`sqs-bridge`, `notifications-api`). Ver `../documentation/spec/notes.md` 102.
+
 ## Renomeando o namespace
 
-Todo manifest — `templates/namespace.yaml` e o `Deployment`/`Service`/`ConfigMap` de cada serviço nos seis subcharts, além do Ingress — monta seu `namespace:` a partir de um único lugar, o `global.namespace` do `values.yaml` (padrão `fiap-games`). Basta mudar esse valor e reinstalar:
+Todo manifest — `templates/namespace.yaml` e o `Deployment`/`Service`/`ConfigMap` de cada serviço nos seis subcharts, além do Kong — monta seu `namespace:` a partir de um único lugar, o `global.namespace` do `values.yaml` (padrão `fiap-games`). Basta mudar esse valor e reinstalar:
 
 ```yaml
 # values.yaml
