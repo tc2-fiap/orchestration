@@ -40,7 +40,7 @@ scripts/smoke.sh http://localhost
 
 (`--disable traefik` libera a porta 80, que o ServiceLB embutido do k3s então publica para o Kong. O k3s aplica `NetworkPolicy` por conta própria, então não há passo de Calico.)
 
-> **Se `postgres` ou `mongo` ficarem em crash-loop** (o log diz `could not signal for checkpoint: Permission denied`, ou o pod não imprime nada): o AppArmor do seu host está empilhando o perfil padrão do runtime de contêineres, e um contêiner ali não consegue sinalizar os próprios processos (visto no Ubuntu 26.04, kernel 7.0). Teste: `kubectl run t --image=alpine --rm -it --restart=Never -- sh -c 'sleep 9 & kill $!'` — `Permission denied` significa que é o seu caso. Acrescente `--set global.appArmorUnconfined=true` na instalação. Detalhes em `../documentation/spec/notes.md` 103.
+> **Se `postgres` ou `mongo` ficarem em crash-loop** (o log diz `could not signal for checkpoint: Permission denied`, ou o pod não imprime nada): o AppArmor do seu host está empilhando o perfil padrão do runtime de contêineres, e um contêiner ali não consegue sinalizar os próprios processos (visto no Ubuntu 26.04, kernel 7.0, com k3s; os pods do `kind` não são afetados). Teste: `kubectl run t --image=alpine --rm -it --restart=Never -- sh -c 'sleep 9 & kill $!'` — `Permission denied` significa que é o seu caso. Acrescente `--set global.appArmorUnconfined=true` na instalação. Detalhes em `../documentation/spec/notes.md` 103.
 
 **minikube:**
 
