@@ -1,3 +1,6 @@
+{{- if not (has .Values.kong.expose.mode (list "hostPort" "loadBalancer" "nodePort" "clusterIP")) }}
+{{- fail (printf "kong.expose.mode must be one of hostPort (kind), loadBalancer, nodePort, clusterIP; got %q" .Values.kong.expose.mode) }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,22 +21,27 @@ spec:
         # Declarative config is read once at boot -- roll the pod when it changes.
         checksum/config: {{ include (print $.Template.BasePath "/kong/secret.yaml") . | sha256sum }}
     spec:
-      # kind maps host ports 80/443 to the node labeled ingress-ready
-      # (kind/cluster-config.yaml); hostPort below is what makes
-      # http://localhost reach this pod, same trick ingress-nginx used.
+{{- if eq .Values.kong.expose.mode "hostPort" }}
+      # mode hostPort (the default, what kind needs): kind maps host ports 80/443 to the node
+      # labeled ingress-ready (kind/cluster-config.yaml), and the hostPort below is what makes
+      # http://localhost reach this pod. Any other cluster has no such node, so it must pick
+      # another kong.expose.mode, or this pod could never be scheduled.
       nodeSelector:
         ingress-ready: "true"
       tolerations:
         - key: node-role.kubernetes.io/control-plane
           operator: Equal
           effect: NoSchedule
+{{- end }}
       containers:
         - name: kong
           image: {{ .Values.kong.image }}
           ports:
             - name: proxy
               containerPort: 8000
-              hostPort: 80
+              {{- if eq .Values.kong.expose.mode "hostPort" }}
+              hostPort: {{ .Values.kong.expose.hostPort }}
+              {{- end }}
             - name: status
               containerPort: 8100
           env:
@@ -91,9 +99,21 @@ metadata:
   name: kong
   namespace: {{ .Values.global.namespace }}
 spec:
+  # hostPort and clusterIP: reachable only inside the cluster (hostPort already publishes the node's
+  # port itself). nodePort / loadBalancer: how the gateway is exposed on clusters that are not kind.
+  {{- if eq .Values.kong.expose.mode "nodePort" }}
+  type: NodePort
+  {{- else if eq .Values.kong.expose.mode "loadBalancer" }}
+  type: LoadBalancer
+  {{- else }}
+  type: ClusterIP
+  {{- end }}
   selector:
     app: kong
   ports:
     - name: proxy
       port: 80
       targetPort: 8000
+      {{- if eq .Values.kong.expose.mode "nodePort" }}
+      nodePort: {{ .Values.kong.expose.nodePort }}
+      {{- end }}

@@ -2,6 +2,11 @@
 # automatically without being listed as a dependency value override.
 global:
   namespace: fiap-games
+  # Set true ONLY on hosts where containers cannot signal their own processes (a stacked AppArmor
+  # profile, seen on Ubuntu 26.04 / kernel 7.0 with k3s: postgres and mongo crash-loop with
+  # "could not signal for checkpoint: Permission denied"). Runs those two pods AppArmor-unconfined.
+  # Test your host:  kubectl run t --image=alpine --rm -it --restart=Never -- sh -c 'sleep 9 & kill $!'
+  appArmorUnconfined: false
   # Serverless notifications (notifications-function, an AWS Lambda). OFF by default so a
   # plain `helm install` stays zero-config and needs no cloud account: with it off, no
   # welcome/purchase emails are sent and the admin audit screen simply has no notifications.
@@ -84,6 +89,9 @@ monitoring:
     retention: 6h
   grafana:
     image: grafana/grafana:12.4.16
+    # The URL a browser uses to reach Grafana THROUGH Kong (Grafana builds its redirects and asset
+    # links from it). Must match how you reach the gateway: change it with kong.expose.mode.
+    rootUrl: "http://localhost/grafana/"
     adminUser: admin
     adminPassword: "grafana-dev-password"
 
@@ -99,6 +107,19 @@ kong:
   # Per-client-IP request ceiling at the gateway, generous on purpose so a
   # demo or the frontend's own bursts never trip it.
   rateLimitPerMinute: 600
+  # How the gateway is reached from OUTSIDE the cluster. The default suits the kind setup in
+  # kind/cluster-config.yaml; every other cluster must pick one of the others:
+  #   hostPort      kind: a node labeled ingress-ready publishes host port 80.   -> http://localhost
+  #   loadBalancer  k3s (its built-in ServiceLB), Docker Desktop, any cloud.      -> http://localhost
+  #                 or the load balancer's address (kubectl get svc -n fiap-games kong)
+  #   nodePort      minikube, bare clusters.                  -> http://<node-ip>:<nodePort>
+  #                 (minikube: `minikube service kong -n fiap-games --url`)
+  #   clusterIP     nothing exposed: kubectl port-forward -n fiap-games svc/kong 8080:80
+  #                 -> http://localhost:8080 (then also set monitoring.grafana.rootUrl, below)
+  expose:
+    mode: hostPort
+    hostPort: 80
+    nodePort: 30080
 
 # Shared symmetric JWT signing secret — every service validates with this
 # same key; only users-api issues tokens. See notes.md 19.

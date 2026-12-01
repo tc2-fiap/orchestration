@@ -14,6 +14,60 @@ helm install fiap-games .
 
 Veja `../documentation/getting-started/GETTING_STARTED.pt-BR.md` se você já tem o repositório `documentation` clonado como irmão, ou [github.com/tc2-fiap/documentation](https://github.com/tc2-fiap/documentation/blob/main/getting-started/GETTING_STARTED.pt-BR.md) ([English](https://github.com/tc2-fiap/documentation/blob/main/getting-started/GETTING_STARTED.en-US.md)) caso contrário, para a lista completa de pré-requisitos, os passos de verificação e um passo a passo completo de demonstração (cadastro, compra de um jogo, observar `Pending → Paid`, trilha de auditoria de admin).
 
+## Rodando em um cluster que não seja o kind
+
+O `kind` é só o padrão, não uma exigência. O chart roda em qualquer Kubernetes; o que é específico do `kind` é a forma de expor o gateway (um nó com o label `ingress-ready` publicando a porta 80 do host) e o passo do Calico. Escolha como o Kong é alcançado com `kong.expose.mode` (e informe o mesmo endereço ao Grafana com `monitoring.grafana.rootUrl`). As imagens vêm do GHCR, então não há passo de `kind load`. Aponte sempre explicitamente para o cluster pretendido (`KUBECONFIG=...` / `--kube-context`): não misture um cluster descartável num kubeconfig que também guarda clusters reais.
+
+| Cluster | `kong.expose.mode` | Acessado em |
+|---|---|---|
+| kind (padrão) | `hostPort` | `http://localhost` |
+| k3s, Docker Desktop, nuvem | `loadBalancer` | `http://localhost` / o endereço do LB (`kubectl get svc -n fiap-games kong`) |
+| minikube, clusters simples | `nodePort` | `http://<ip-do-nó>:30080` |
+| qualquer um, nada exposto | `clusterIP` | `kubectl port-forward -n fiap-games svc/kong 8080:80` → `http://localhost:8080` |
+
+**k3s** (um cluster de verdade como serviço do host, sem contêiner dentro de contêiner; precisa de `sudo` na instalação):
+
+```bash
+curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="--disable traefik --write-kubeconfig-mode 644" sh -
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml          # só neste shell
+kubectl get nodes                                      # espere Ready
+helm dependency update
+helm install fiap-games . --set kong.expose.mode=loadBalancer
+kubectl wait --namespace fiap-games --for=condition=ready pod --all --timeout=300s
+scripts/smoke.sh http://localhost
+# para remover depois:  /usr/local/bin/k3s-uninstall.sh
+```
+
+(`--disable traefik` libera a porta 80, que o ServiceLB embutido do k3s então publica para o Kong. O k3s aplica `NetworkPolicy` por conta própria, então não há passo de Calico.)
+
+> **Se `postgres` ou `mongo` ficarem em crash-loop** (o log diz `could not signal for checkpoint: Permission denied`, ou o pod não imprime nada): o AppArmor do seu host está empilhando o perfil padrão do runtime de contêineres, e um contêiner ali não consegue sinalizar os próprios processos (visto no Ubuntu 26.04, kernel 7.0). Teste: `kubectl run t --image=alpine --rm -it --restart=Never -- sh -c 'sleep 9 & kill $!'` — `Permission denied` significa que é o seu caso. Acrescente `--set global.appArmorUnconfined=true` na instalação. Detalhes em `../documentation/spec/notes.md` 103.
+
+**minikube:**
+
+```bash
+minikube start --cni=calico                           # um CNI que aplica NetworkPolicy
+helm install fiap-games . --set kong.expose.mode=nodePort \
+  --set monitoring.grafana.rootUrl=http://$(minikube ip):30080/grafana/
+scripts/smoke.sh http://$(minikube ip):30080
+```
+
+O `scripts/smoke.sh` é a mesma verificação ponta a ponta para todo ambiente: regras de JWT do gateway, catálogo e cache Redis, avaliações no MongoDB, Prometheus/Grafana, e uma compra que precisa atravessar o RabbitMQ e terminar `Paid`. Ver `../documentation/spec/notes.md` 103.
+
+## Rodando sem Kubernetes (Docker Compose)
+
+O `compose/` roda o sistema inteiro em Docker Compose puro quando não há um cluster à mão: as mesmas imagens publicadas, os mesmos nomes de serviço e as mesmas rotas do Kong, alvos do Prometheus e dashboard do Grafana. Esses três são **gerados a partir dos próprios templates deste chart** pelo `compose/render.sh` (precisa de `helm`, ou só de Docker), então o Compose não consegue divergir do Kubernetes.
+
+```bash
+cd compose
+make up        # gera a configuração e faz `docker compose up --wait` → http://localhost  (e /grafana)
+make smoke     # o mesmo scripts/smoke.sh usado no Kubernetes
+make down      # para, mantém os dados      |   make clean  # para e apaga os dados
+```
+
+Tudo tem um padrão local que funciona; copie `.env.example` para `.env` só para sobrescrever (por exemplo `GATEWAY_PORT=8080` se a porta 80 estiver ocupada). `docker compose --profile aws up -d` acrescenta as notificações serverless (veja o `.env.example`).
+
+O que ele **não** cobre, porque só o Kubernetes mostra: probes, `securityContext`, NetworkPolicies e o `platform-api` (a página System Health do admin precisa da API do Kubernetes). Use um cluster para isso. O RabbitMQ roda aqui como o próprio usuário `rabbitmq`: o caminho da imagem "começar como root e trocar de usuário" falha em hosts onde contêineres não conseguem sinalizar os próprios processos (veja a nota de AppArmor acima e `../documentation/spec/notes.md` 103).
+
 ## Inspecionar o sistema em execução
 
 Tudo vive no namespace `fiap-games`:
