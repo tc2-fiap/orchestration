@@ -96,6 +96,27 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
     done
     check "order settles on its own and is Paid (payment event crossed RabbitMQ)" Paid "$status"
     case "$(body "${UA[@]}" "$BASE/api/library")" in *"$GAME_ID"*) ok "the game appears in the user's library";; *) bad "game missing from the library";; esac
+
+    # Optional: the serverless notifications chain, only meaningful when the AWS side is deployed and
+    # global.aws.enabled is on (EXPECT_NOTIFICATIONS=1). The email itself goes to CloudWatch Logs with
+    # EmailProvider=console; what is checked here is that the Lambda ran and recorded it in DynamoDB,
+    # and that notifications-api can read it back: RabbitMQ -> sqs-bridge -> SQS -> Lambda -> DynamoDB.
+    if [ "${EXPECT_NOTIFICATIONS:-0}" = "1" ]; then
+      step "Serverless notifications (sqs-bridge → SQS → Lambda → DynamoDB → notifications-api)"
+      for kind in PurchaseConfirmation Welcome; do
+        found=""
+        for _ in $(seq 1 40); do   # up to ~2 min: SQS batching window + a Lambda cold start
+          if [ "$kind" = PurchaseConfirmation ]; then
+            out="$(body "${AUTH[@]}" "$BASE/api/notifications?orderId=$ORDER_ID")"
+          else
+            out="$(body "${AUTH[@]}" "$BASE/api/notifications/admin?type=Welcome&pageSize=100")"
+          fi
+          case "$out" in *"$kind"*) case "$out" in *"$EMAIL"*|*"$ORDER_ID"*) found=1; break;; esac;; esac
+          sleep 3
+        done
+        [ -n "$found" ] && ok "$kind notification recorded by the Lambda and read back through notifications-api" || bad "no $kind notification appeared within ~2 min (check the DLQ and the Lambda's CloudWatch logs)"
+      done
+    fi
   else
     bad "order was not created: $ORDER"
   fi

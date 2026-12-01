@@ -127,6 +127,8 @@ helm install fiap-games . \
   --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
 ```
 
+A sequência completa, em ordem, está em [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.pt-BR.md); `EXPECT_NOTIFICATIONS=1 scripts/smoke.sh <url>` então acrescenta duas checagens (23 no total). Use a região atribuída à sua conta AWS (`global.aws.region`, padrão `us-east-2`).
+
 Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git — use `--set` ou um arquivo de valores fora do repositório. Um valor ausente falha na renderização com uma mensagem dizendo qual. Isso acrescenta dois pods (`sqs-bridge`, `notifications-api`). Ver `../documentation/spec/notes.md` 102.
 
 ## Renomeando o namespace

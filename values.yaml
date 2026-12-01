@@ -19,7 +19,7 @@ global:
   #     --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
   aws:
     enabled: false
-    region: us-east-1
+    region: us-east-2
     queueUrl: ""
     notificationsTable: ""
 
