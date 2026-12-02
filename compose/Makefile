@@ -36,4 +36,4 @@ ps:
 	docker compose ps
 
 smoke:    ## end-to-end checks against the running gateway
-	../scripts/smoke.sh http://localhost:$${GATEWAY_PORT:-80}
+	CREDENTIALS_FROM=compose ../scripts/smoke.sh http://localhost:$${GATEWAY_PORT:-80}

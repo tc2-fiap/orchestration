@@ -15,7 +15,9 @@ _yaml_pem() { # privateKeyPem | publicKeyPem
 }
 _env_val() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$_env" | head -1; }
 
-if [ -f "$_yaml" ]; then
+# CREDENTIALS_FROM=compose picks compose/.env even when a secrets.local.yaml exists too (the Compose stack and a Helm release
+# have different passwords).
+if [ -f "$_yaml" ] && [ "${CREDENTIALS_FROM:-}" != compose ]; then
   [ -z "${ADMIN_PASSWORD:-}" ]   && ADMIN_PASSWORD="$(sed -n 's/^admin: *{ *password: *"\([^"]*\)".*/\1/p' "$_yaml")"
   [ -z "${GRAFANA_PASSWORD:-}" ] && GRAFANA_PASSWORD="$(_yaml_val adminPassword)"
   [ -z "${JWT_PUBLIC_KEY_FILE:-}" ]  && { _yaml_pem publicKeyPem  > "$_tmp/pub.pem"; JWT_PUBLIC_KEY_FILE="$_tmp/pub.pem"; }
