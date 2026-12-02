@@ -122,6 +122,11 @@ spec:
           resources:
             requests: { cpu: 50m, memory: 96Mi }
             limits: { cpu: 300m, memory: 256Mi }
+          # Ready only after the runner created the queues and the tables: the sqs-bridge fails messages sent before that.
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/ready"]
+            periodSeconds: 3
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
       volumes:
