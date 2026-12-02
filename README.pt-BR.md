@@ -14,7 +14,7 @@ helm dependency update
 helm install fiap-games . -f secrets.local.yaml
 ```
 
-Veja `../documentation/getting-started/GETTING_STARTED.pt-BR.md` se você já tem o repositório `documentation` clonado como irmão, ou [github.com/tc2-fiap/documentation](https://github.com/tc2-fiap/documentation/blob/main/getting-started/GETTING_STARTED.pt-BR.md) ([English](https://github.com/tc2-fiap/documentation/blob/main/getting-started/GETTING_STARTED.en-US.md)) caso contrário, para a lista completa de pré-requisitos, os passos de verificação e um passo a passo completo de demonstração (cadastro, compra de um jogo, observar `Pending → Paid`, trilha de auditoria de admin).
+A jornada completa (clone, segredos, instalação, verificação, uma compra no navegador e a notificação que ela gera) está em [`GETTING_STARTED.md`](https://github.com/tc2-fiap/documentation/blob/main/getting-started/GETTING_STARTED.md), no repositório `documentation` (`../documentation/getting-started/GETTING_STARTED.md` se ele estiver clonado como irmão).
 
 ## Rodando em um cluster que não seja o kind
 
@@ -66,7 +66,7 @@ make smoke     # o mesmo scripts/smoke.sh usado no Kubernetes
 make down      # para, mantém os dados      |   make clean  # para e apaga os dados
 ```
 
-Tudo tem um padrão local que funciona; copie `.env.example` para `.env` só para sobrescrever (por exemplo `GATEWAY_PORT=8080` se a porta 80 estiver ocupada). `docker compose --profile aws up -d` acrescenta as notificações serverless (veja o `.env.example`).
+Tudo tem um padrão local que funciona; copie `.env.example` para `.env` só para sobrescrever (por exemplo `GATEWAY_PORT=8080` se a porta 80 estiver ocupada). As notificações serverless são um complemento: `make local-aws` sobe uma SQS, um DynamoDB e o runner da função locais ao lado do sistema (sem conta), e `docker compose --profile aws up -d` aponta o bridge e o leitor para a AWS real (valores no `.env.example`). Veja [Notificações](#notificações-quem-processa-local-lambda-ou-os-dois).
 
 O que ele **não** cobre, porque só o Kubernetes mostra: probes, `securityContext`, NetworkPolicies e o `platform-api` (a página System Health do admin precisa da API do Kubernetes). Use um cluster para isso. O RabbitMQ roda aqui como o próprio usuário `rabbitmq`: o caminho da imagem "começar como root e trocar de usuário" falha em hosts onde contêineres não conseguem sinalizar os próprios processos (veja a nota de AppArmor acima e `../documentation/spec/notes.md` 103).
 
@@ -80,7 +80,7 @@ kubectl get all -n fiap-games              # + Deployments, Services, ReplicaSet
 kubectl get pods -n fiap-games -w          # ao vivo, atualiza conforme os pods sobem/reiniciam
 ```
 
-Espere 14 pods quando tudo estiver de pé (15 quando o caminho da Lambda está ligado, `global.notifications.processor=lambda` ou `both`, veja abaixo): Postgres, RabbitMQ, MongoDB, Redis, Prometheus, Grafana, Kong, os cinco serviços de backend sempre ligados (users, catalog, orders, payments, notifications) mais o platform-api, e os serviços de backend e o frontend — veja `GETTING_STARTED.md` §4 para o que é um resultado saudável vs. não saudável. Cada um tem o label `app=<nome-do-serviço>` (`app=orders-api`, `app=frontend`, etc.), que também é a forma mais rápida de seguir os logs de um serviço ou entrar no shell dele sem digitar o nome completo do pod (o hash no final muda a cada reinício/redeploy):
+Espere 14 pods quando tudo estiver de pé (15 quando o caminho da Lambda está ligado na AWS real, `global.notifications.processor=lambda` ou `both`; 18 com `global.aws.local.enabled=true`, que acrescenta `elasticmq`, `dynamodb-local` e `notifications-function-local`; veja abaixo): Postgres, RabbitMQ, MongoDB, Redis, Prometheus, Grafana, Kong, os cinco serviços de backend sempre ligados (users, catalog, orders, payments, notifications) mais o platform-api, e os serviços de backend e o frontend — veja `GETTING_STARTED.md` §4 para o que é um resultado saudável vs. não saudável. Cada um tem o label `app=<nome-do-serviço>` (`app=orders-api`, `app=frontend`, etc.), que também é a forma mais rápida de seguir os logs de um serviço ou entrar no shell dele sem digitar o nome completo do pod (o hash no final muda a cada reinício/redeploy):
 
 ```bash
 kubectl logs -n fiap-games -l app=orders-api --tail=100 -f
@@ -123,29 +123,58 @@ Uma única configuração, `global.notifications.processor`, decide quem trata a
 | Valor | O que acontece | Precisa de |
 |---|---|---|
 | `local` (padrão) | o `notifications-api` consome os eventos do RabbitMQ, "envia" o e-mail (para o log dele, `Email__Provider=console`) e guarda a notificação no próprio schema do Postgres | nada fora do cluster |
-| `lambda` | o `sqs-bridge` encaminha os eventos para a SQS; a Lambda [`notifications-function`](https://github.com/tc2-fiap/notifications-function) os processa e escreve no DynamoDB; o `notifications-api` só lê | uma conta AWS e os valores `global.aws.*` / `aws.*` abaixo |
+| `lambda` | o `sqs-bridge` encaminha os eventos para a SQS; a [`notifications-function`](https://github.com/tc2-fiap/notifications-function) os processa e escreve no DynamoDB; o `notifications-api` só lê | SQS, DynamoDB e a função: os locais (`global.aws.local.enabled=true`) ou a AWS real (`global.aws.*` / `aws.*`) |
 | `both` | os dois acima, então cada evento aparece duas vezes, uma de cada processador — para compará-los | o mesmo que `lambda` |
 
 Toda notificação carrega um **`source`** (`local` ou `lambda`), que as telas do admin mostram como selo e como filtro, para você ver exatamente onde cada uma foi processada.
 
-```bash
-# local: o padrão, nada a configurar
-helm install fiap-games . -f secrets.local.yaml
+Em `lambda` e `both`, o lado da AWS roda em um de dois lugares. Os dois dão o mesmo resultado nas telas do admin; trocar é só outro `helm upgrade`.
 
-# lambda (ou both): implante a notifications-function antes (o README dela é o passo a passo), depois
-helm upgrade --install fiap-games . --reset-then-reuse-values \
+### `lambda` com o lado da AWS local (sem conta)
+
+```bash
+helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-values \
   --set global.notifications.processor=lambda \
+  --set global.aws.local.enabled=true
+```
+
+O chart sobe então mais três pods (`templates/aws/local.yaml`): `elasticmq` (SQS), `dynamodb-local` (DynamoDB, em memória) e `notifications-function-local`, o runner da [`notifications-function`](https://github.com/tc2-fiap/notifications-function), que cria a fila, a fila de mensagens mortas e as duas tabelas ao iniciar e entrega a fila ao código real da função. O `sqs-bridge` e o `notifications-api` recebem as URLs dos emuladores pelos ConfigMaps (`Sqs__ServiceUrl`, `Dynamo__ServiceUrl`); o Secret da AWS guarda um par de chaves de mentira, `local`. As NetworkPolicies dos três pods fazem parte do template.
+
+| Valor | Padrão | Significado |
+|---|---|---|
+| `global.aws.local.enabled` | `false` | roda o lado da AWS dentro do cluster |
+| `global.aws.local.queueName` | `fiap-notifications` | fila de trabalho (a fila de mensagens mortas é `<queueName>-dlq`) |
+| `global.aws.local.notificationsTable` | `fiap-notifications` | tabela que o `notifications-api` lê |
+| `global.aws.local.userProjectionsTable` | `fiap-user-projections` | projeções de usuário da função |
+| `global.aws.local.sqsUrl` | `http://elasticmq:9324` | endpoint da SQS local |
+| `global.aws.local.dynamoUrl` | `http://dynamodb-local:8000` | endpoint do DynamoDB local |
+| `awsLocal.elasticmqImage` | `softwaremill/elasticmq-native:latest` | |
+| `awsLocal.dynamodbImage` | `amazon/dynamodb-local:latest` | |
+| `awsLocal.runnerImage` | `ghcr.io/tc2-fiap/notifications-function-local:latest` | |
+
+`global.aws.local.enabled` não pode ser combinado com valores da AWS real (`global.aws.queueUrl`, `aws.bridge.*`, `aws.reader.*`): o chart se recusa a renderizar. O Docker Compose tem o equivalente em `make -C compose local-aws`.
+
+### `lambda` na AWS real
+
+Implante a `notifications-function` antes (o README dela é o passo a passo) e depois:
+
+```bash
+helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-values \
+  --set global.notifications.processor=lambda \
+  --set global.aws.region=us-east-2 \
   --set global.aws.queueUrl=<saída QueueUrl> \
   --set global.aws.notificationsTable=<saída NotificationsTableName> \
   --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
   --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
 ```
 
-Trocar de modo é só outro `helm upgrade` com outro valor: o `sqs-bridge` e o Secret da AWS só existem em `lambda`/`both`, e o `notifications-api` só conecta no Postgres em `local`/`both`. Use `--reset-then-reuse-values` (não `--reuse-values`) para que os novos padrões do chart sejam incorporados; a opção simples ignora um valor que o chart ganhou depois da última instalação. Um cluster criado antes de o fluxo local voltar precisa da role `notifications` no Postgres (o script de init só roda na primeira subida do banco): recrie o volume do Postgres ou crie a role à mão com os mesmos comandos de `templates/postgres/configmap-init.yaml`.
+Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git — use `--set` ou um arquivo de valores fora do repositório. Um valor ausente falha na renderização com uma mensagem dizendo qual. Use a região atribuída à sua conta AWS (`global.aws.region`, padrão `us-east-2`). A sequência completa da AWS, em ordem, está em [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md).
 
-A sequência completa da AWS, em ordem, está em [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.pt-BR.md); use a região atribuída à sua conta AWS (`global.aws.region`, padrão `us-east-2`). Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git — use `--set` ou um arquivo de valores fora do repositório. Um valor ausente falha na renderização com uma mensagem dizendo qual.
+### Trocar e conferir
 
-O `scripts/smoke.sh` confere o processador esperado: `EXPECT_NOTIFICATIONS=local|lambda|both scripts/smoke.sh <url>` (`1` significa `lambda`) procura as notificações de compra e de boas-vindas com aquele `source`. Veja `../documentation/spec/notes.md` 102 e 106.
+`local` é o padrão: `helm install fiap-games . -f secrets.local.yaml` sem mais nada. Trocar de modo é só outro `helm upgrade` com outro valor: o `sqs-bridge` e o Secret da AWS só existem em `lambda`/`both`, e o `notifications-api` só conecta no Postgres em `local`/`both`. Use `--reset-then-reuse-values` (não `--reuse-values`) para que os novos padrões do chart sejam incorporados; a opção simples ignora um valor que o chart ganhou depois da última instalação. Um cluster criado antes de o fluxo local voltar precisa da role `notifications` no Postgres (o script de init só roda na primeira subida do banco): recrie o volume do Postgres ou crie a role à mão com os mesmos comandos de `templates/postgres/configmap-init.yaml`.
+
+O `scripts/smoke.sh` confere o processador esperado: `EXPECT_NOTIFICATIONS=local|lambda|both scripts/smoke.sh <url>` (`1` significa `lambda`) procura as notificações de compra e de boas-vindas com aquele `source`. Sem a variável o script roda 50 checagens; com `EXPECT_NOTIFICATIONS=lambda` roda 52 (entram as duas checagens de notificação). Veja `../documentation/spec/notes.md` 102 e 106.
 
 ## Renomeando o namespace
 
@@ -170,4 +199,4 @@ A documentação completa do projeto — especificação, registro de decisões,
 
 ## Contexto
 
-Projeto acadêmico (FIAP). Veja [`README.pt-BR.md`](https://github.com/tc2-fiap/documentation/blob/main/README.pt-BR.md) no repositório `documentation` para a visão completa dos oito repositórios.
+Projeto acadêmico (FIAP). Veja [`README.md`](https://github.com/tc2-fiap/documentation/blob/main/README.md) no repositório `documentation` para a visão completa dos repositórios.
