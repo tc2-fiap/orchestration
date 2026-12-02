@@ -156,7 +156,7 @@ O chart sobe então mais três pods (`templates/aws/local.yaml`): `elasticmq` (S
 
 ### `lambda` na AWS real
 
-Implante a `notifications-function` antes (o README dela é o passo a passo) e depois:
+Implante a `notifications-function` antes (passo a passo em [`AWS_DEPLOY_WALKTHROUGH.md`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md)) e depois:
 
 ```bash
 helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-values \

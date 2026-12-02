@@ -156,7 +156,7 @@ The chart then starts three more pods (`templates/aws/local.yaml`): `elasticmq` 
 
 ### `lambda` on real AWS
 
-Deploy `notifications-function` first (its README is the step-by-step), then:
+Deploy `notifications-function` first (step by step in [`AWS_DEPLOY_WALKTHROUGH.md`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md)), then:
 
 ```bash
 helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-values \
