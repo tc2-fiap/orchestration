@@ -171,22 +171,21 @@ O que a tela de admin consegue **listar** não depende de nenhuma das duas. O `n
 Implante a `notifications-function` antes (passo a passo em [`AWS_DEPLOY_WALKTHROUGH.md`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md)) e depois:
 
 ```bash
-helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-values \
+helm upgrade --install fiap-games . -f secrets.local.yaml -f ~/aws-real.values.yaml --reset-then-reuse-values \
   --set global.notifications.processor=lambda \
   --set global.aws.region=us-east-2 \
-  --set global.aws.queueUrl=<saída QueueUrl> \
-  --set global.aws.notificationsTable=<saída NotificationsTableName> \
-  --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
-  --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
+  --set global.aws.queueUrl=$QUEUE_URL \
+  --set global.aws.notificationsTable=$TABLE
+kubectl -n fiap-games rollout restart deploy/sqs-bridge deploy/notifications-api
 ```
 
-Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git — use `--set` ou um arquivo de valores fora do repositório. Um valor ausente falha na renderização com uma mensagem dizendo qual. Use a região atribuída à sua conta AWS (`global.aws.region`, padrão `us-east-2`). A sequência completa da AWS, em ordem, está em [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md).
+Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git e do histórico do shell: use um arquivo de valores fora do repositório (`~/aws-real.values.yaml`); o passo a passo mostra como criá-lo sem imprimir as chaves, e como obter `$QUEUE_URL` e `$TABLE`. Um valor ausente falha na renderização com uma mensagem dizendo qual. Use a região atribuída à sua conta AWS (`global.aws.region`, padrão `us-east-2`). A sequência completa da AWS, em ordem, está em [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md).
 
 ### Trocar e conferir
 
 `local` é o padrão: `helm install fiap-games . -f secrets.local.yaml` sem mais nada. Trocar de modo é só outro `helm upgrade` com outro valor: o `sqs-bridge` só existe em `lambda`/`both`, e o `notifications-api` lê o Postgres em qualquer modo (só grava nele em `local`/`both`). Depois de um `helm upgrade` que muda ConfigMaps ou Secrets, reinicie os pods que os leem (`kubectl -n fiap-games rollout restart deploy/sqs-bridge deploy/notifications-api`): o Kubernetes não o faz. Use `--reset-then-reuse-values` (não `--reuse-values`) para que os novos padrões do chart sejam incorporados; a opção simples ignora um valor que o chart ganhou depois da última instalação. Um cluster criado antes de o fluxo local voltar precisa da role `notifications` no Postgres (o script de init só roda na primeira subida do banco): recrie o volume do Postgres ou crie a role à mão com os mesmos comandos de `templates/postgres/configmap-init.yaml`.
 
-O `scripts/smoke.sh` confere o processador esperado: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh <url>` procura as notificações de compra e de boas-vindas com aquele `source` (`lambda` é a AWS real, `lambda-local` o runner local, `both` é `local` + `lambda` e `both-local` é `local` + `lambda-local`; `1` significa `lambda`). Sem a variável o script roda 50 checagens; com `EXPECT_NOTIFICATIONS=lambda-local` roda 52 (entram as duas checagens de notificação). O passo *Notification sources* lista as três fontes e, com `EXPECT_NOTIFICATIONS`, confere também que a esperada está disponível, recebendo novas notificações e com a `origin` certa. Veja `../documentation/spec/notes.md` 102 e 106.
+O `scripts/smoke.sh` confere o processador esperado: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh http://localhost:30080` (o gateway do k3s; no Compose, `http://localhost`) procura as notificações de compra e de boas-vindas com aquele `source` (`lambda` é a AWS real, `lambda-local` o runner local, `both` é `local` + `lambda` e `both-local` é `local` + `lambda-local`; `1` significa `lambda`). Sem a variável o script roda 50 checagens; com `EXPECT_NOTIFICATIONS=lambda-local` roda 52 (entram as duas checagens de notificação). O passo *Notification sources* lista as três fontes e, com `EXPECT_NOTIFICATIONS`, confere também que a esperada está disponível, recebendo novas notificações e com a `origin` certa. Veja `../documentation/spec/notes.md` 102 e 106.
 
 ## Renomeando o namespace
 

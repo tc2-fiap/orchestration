@@ -24,7 +24,7 @@ The full journey (clone, secrets, install, verify, a purchase in the browser, th
 |---|---|---|
 | kind (default) | `hostPort` | `http://localhost` |
 | k3s, Docker Desktop, cloud | `loadBalancer` | `http://localhost` / the LB address (`kubectl get svc -n fiap-games kong`) |
-| minikube, bare clusters | `nodePort` | `http://<node-ip>:30080` |
+| minikube, bare clusters | `nodePort` | `http://$(minikube ip):30080` (minikube) or `http://NODE_IP:30080` |
 | anything, nothing exposed | `clusterIP` | `kubectl port-forward -n fiap-games svc/kong 8080:80` → `http://localhost:8080` |
 
 **k3s** (a real cluster as a host service, no container-in-container; needs `sudo` for the install):
@@ -171,22 +171,21 @@ What the admin screen can **list** does not depend on either setting. `notificat
 Deploy `notifications-function` first (step by step in [`AWS_DEPLOY_WALKTHROUGH.md`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md)), then:
 
 ```bash
-helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-values \
+helm upgrade --install fiap-games . -f secrets.local.yaml -f ~/aws-real.values.yaml --reset-then-reuse-values \
   --set global.notifications.processor=lambda \
   --set global.aws.region=us-east-2 \
-  --set global.aws.queueUrl=<QueueUrl output> \
-  --set global.aws.notificationsTable=<NotificationsTableName output> \
-  --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
-  --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
+  --set global.aws.queueUrl=$QUEUE_URL \
+  --set global.aws.notificationsTable=$TABLE
+kubectl -n fiap-games rollout restart deploy/sqs-bridge deploy/notifications-api
 ```
 
-The two key pairs belong to two different IAM users with one permission each (the bridge can only send to the queue; `notifications-api` can only read the table). Keep them out of git — use `--set` or a values file outside the repo. A missing value fails at render time with a message saying which one. Use your AWS account's assigned region (`global.aws.region`, default `us-east-2`). The whole AWS sequence, in order, is in [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md).
+The two key pairs belong to two different IAM users with one permission each (the bridge can only send to the queue; `notifications-api` can only read the table). Keep them out of git and out of the shell history: use a values file outside the repo (`~/aws-real.values.yaml`); the walkthrough shows how to create it without printing the keys, and how to get `$QUEUE_URL` and `$TABLE`. A missing value fails at render time with a message saying which one. Use your AWS account's assigned region (`global.aws.region`, default `us-east-2`). The whole AWS sequence, in order, is in [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.md).
 
 ### Switching and checking
 
 `local` is the default: `helm install fiap-games . -f secrets.local.yaml` with nothing else set. Switching is just another `helm upgrade` with a different value: `sqs-bridge` only exists in `lambda`/`both`, and `notifications-api` reads Postgres in every mode (it writes to it only in `local`/`both`). After a `helm upgrade` that changes ConfigMaps or Secrets, restart the pods that read them (`kubectl -n fiap-games rollout restart deploy/sqs-bridge deploy/notifications-api`): Kubernetes does not. Use `--reset-then-reuse-values` (not `--reuse-values`) so new chart defaults are merged in; the plain flag ignores a value the chart gained since the last install. A cluster created before the local flow came back needs the `notifications` role in Postgres (its init script only runs on the first start of the database): either recreate the Postgres volume or create the role by hand with the same statements as `templates/postgres/configmap-init.yaml`.
 
-`scripts/smoke.sh` checks the processor you expect: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh <url>` looks for the purchase and welcome notifications with that `source` (`lambda` is real AWS, `lambda-local` the local stand-in, `both` is `local` + `lambda`, `both-local` is `local` + `lambda-local`; `1` means `lambda`). Without it the script runs 50 checks; with `EXPECT_NOTIFICATIONS=lambda-local` it runs 52 (the two notification checks are added). The *Notification sources* step lists the three sources and, with `EXPECT_NOTIFICATIONS`, also checks that the expected one is available, receiving new notifications and carrying the right `origin`. See `../documentation/spec/notes.md` 102 and 106.
+`scripts/smoke.sh` checks the processor you expect: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh http://localhost:30080` (the k3s gateway; on Compose, `http://localhost`) looks for the purchase and welcome notifications with that `source` (`lambda` is real AWS, `lambda-local` the local stand-in, `both` is `local` + `lambda`, `both-local` is `local` + `lambda-local`; `1` means `lambda`). Without it the script runs 50 checks; with `EXPECT_NOTIFICATIONS=lambda-local` it runs 52 (the two notification checks are added). The *Notification sources* step lists the three sources and, with `EXPECT_NOTIFICATIONS`, also checks that the expected one is available, receiving new notifications and carrying the right `origin`. See `../documentation/spec/notes.md` 102 and 106.
 
 ## Renaming the namespace
 
