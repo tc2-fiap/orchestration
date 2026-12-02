@@ -127,7 +127,7 @@ services:
       - ./generated/prometheus.yml:/etc/prometheus/prometheus.yml:ro
 
   grafana:
-    image: grafana/grafana:12.4.16
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: admin
