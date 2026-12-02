@@ -117,7 +117,7 @@ spec:
             - { name: SQS_DLQ_NAME, value: {{ printf "%s-dlq" $local.queueName | quote }} }
             - { name: NOTIFICATIONS_TABLE, value: {{ $local.notificationsTable | quote }} }
             - { name: USER_PROJECTIONS_TABLE, value: {{ $local.userProjectionsTable | quote }} }
-            - { name: AWS_REGION, value: "us-east-1" }
+            - { name: AWS_REGION, value: {{ (.Values.global.aws).region | default "us-east-2" | quote }} }
             - { name: EMAIL_PROVIDER, value: "console" }
           resources:
             requests: { cpu: 50m, memory: 96Mi }

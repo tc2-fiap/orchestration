@@ -321,7 +321,7 @@ services:
       SQS_DLQ_NAME: fiap-notifications-dlq
       NOTIFICATIONS_TABLE: fiap-notifications
       USER_PROJECTIONS_TABLE: fiap-user-projections
-      AWS_REGION: us-east-1
+      AWS_REGION: us-east-2
       EMAIL_PROVIDER: console
     depends_on: [elasticmq, dynamodb-local]
 

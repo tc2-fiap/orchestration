@@ -20,7 +20,7 @@ local-aws: secrets render ## same, plus serverless notifications on a local SQS 
 	SQS_QUEUE_URL=http://elasticmq:9324/000000000000/fiap-notifications \
 	DYNAMO_SERVICE_URL=http://dynamodb-local:8000 \
 	NOTIFICATIONS_TABLE=fiap-notifications \
-	AWS_REGION=us-east-1 \
+	AWS_REGION=us-east-2 \
 	docker compose --profile local-aws up -d
 
 down:     ## stop everything, keep the data
