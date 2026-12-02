@@ -7,3 +7,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # PostgreSQL 18+ images keep the data under /var/lib/postgresql/<major>/ and cannot open a data directory made by 16, so a new major
+      # needs a mount change in the chart and in Compose plus a dump and restore (notes.md 121).
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]

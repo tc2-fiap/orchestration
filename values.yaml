@@ -109,7 +109,7 @@ mongo:
 # Redis: distributed cache for catalog-api (game lists, USD/BRL quotation,
 # review summaries). No persistence — a restart only costs cache misses.
 redis:
-  image: redis:7-alpine
+  image: redis:8-alpine
   password: ""
   maxMemory: 128mb
 
@@ -122,7 +122,7 @@ monitoring:
     scrapeInterval: 5s
     retention: 6h
   grafana:
-    image: grafana/grafana:12.4.16
+    image: grafana/grafana:13.3.2
     # The URL a browser uses to reach Grafana THROUGH Kong (Grafana builds its redirects and asset
     # links from it). Must match how you reach the gateway: change it with kong.expose.mode.
     rootUrl: "http://localhost/grafana/"
