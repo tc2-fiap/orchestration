@@ -268,7 +268,12 @@ services:
       Postgres__SearchPath: notifications
       Email__Provider: console
       Dynamo__NotificationsTable: ${NOTIFICATIONS_TABLE:-}
-      Dynamo__ServiceUrl: ${DYNAMO_SERVICE_URL:-}
+      # What the admin screen can list does not depend on the processor: each source that is configured has its own tab.
+      # Lambda local (DynamoDB Local, `make local-aws`):
+      DynamoLocal__ServiceUrl: ${DYNAMO_LOCAL_URL:-}
+      DynamoLocal__NotificationsTable: ${DYNAMO_LOCAL_TABLE:-}
+      # Which Lambda variant receives new notifications (aws | local); empty picks the one that is configured.
+      Notifications__LambdaTarget: ${NOTIFICATIONS_LAMBDA_TARGET:-}
       Dynamo__Region: ${AWS_REGION:-us-east-2}
       AWS_ACCESS_KEY_ID: ${READER_AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${READER_AWS_SECRET_ACCESS_KEY:-}

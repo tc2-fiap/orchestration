@@ -1,6 +1,6 @@
 {{- $p := (.Values.global.notifications).processor | default "local" }}
 {{- $local := ((.Values.global.aws).local | default dict) }}
-{{- if and $local.enabled (or (eq $p "lambda") (eq $p "both")) }}
+{{- if $local.enabled }}
 # The AWS side of the notifications chain, inside the cluster (global.aws.local.enabled): ElasticMQ plays SQS, DynamoDB Local
 # plays DynamoDB, and the runner plays the Lambda service by feeding the queue to the real notifications-function code.
 # The runner creates the queue, the dead-letter queue and the two tables on start (the contents of template.yaml).

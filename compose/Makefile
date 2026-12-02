@@ -18,8 +18,9 @@ local-aws: secrets render ## same, plus serverless notifications on a local SQS 
 	NOTIFICATIONS_PROCESSOR=$${NOTIFICATIONS_PROCESSOR:-lambda} \
 	SQS_SERVICE_URL=http://elasticmq:9324 \
 	SQS_QUEUE_URL=http://elasticmq:9324/000000000000/fiap-notifications \
-	DYNAMO_SERVICE_URL=http://dynamodb-local:8000 \
-	NOTIFICATIONS_TABLE=fiap-notifications \
+	DYNAMO_LOCAL_URL=http://dynamodb-local:8000 \
+	DYNAMO_LOCAL_TABLE=fiap-notifications \
+	NOTIFICATIONS_LAMBDA_TARGET=local \
 	AWS_REGION=us-east-2 \
 	docker compose --profile local-aws up -d
 

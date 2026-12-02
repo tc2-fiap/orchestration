@@ -20,6 +20,8 @@
 {{- fail (printf "\n\nMissing secrets (this chart has no default passwords or keys):\n  - %s\n\nGenerate them once and install with them:\n  scripts/gen-secrets.sh\n  helm install fiap-games . -f secrets.local.yaml\n" (join "\n  - " $missing)) }}
 {{- end }}
 {{- end }}
-{{- if and ((.Values.global.aws).local).enabled (or .Values.aws.bridge.accessKeyId .Values.aws.reader.accessKeyId (.Values.global.aws).queueUrl) }}
-{{- fail "global.aws.local.enabled=true runs the AWS side inside the cluster; do not combine it with real AWS settings (global.aws.queueUrl, aws.bridge.*, aws.reader.*)" }}
+{{- $lt := (.Values.global.notifications).lambdaTarget | default "auto" }}
+{{- if not (has $lt (list "auto" "aws" "local")) }}{{ fail (printf "global.notifications.lambdaTarget must be auto, aws or local (got %q)" $lt) }}{{ end }}
+{{- if and (eq $lt "local") (not ((.Values.global.aws).local).enabled) }}
+{{- fail "global.notifications.lambdaTarget=local needs global.aws.local.enabled=true (the local SQS, DynamoDB and runner)" }}
 {{- end }}

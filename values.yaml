@@ -16,6 +16,12 @@ global:
   # Every notification carries a `source` ("local" or "lambda") the admin screen shows.
   notifications:
     processor: local
+    # Which Lambda variant receives new notifications when processor is lambda or both: aws (the real queue, global.aws.queueUrl
+    # and aws.bridge.*), local (ElasticMQ, global.aws.local.enabled) or auto (local when global.aws.local.enabled is set and no
+    # real queueUrl is given, aws otherwise). What the admin screen can LIST does not depend on it: each source that is
+    # configured (Postgres, DynamoDB Local with global.aws.local.enabled, DynamoDB on AWS with global.aws.notificationsTable and
+    # aws.reader.*) has its own tab.
+    lambdaTarget: auto
   # For lambda / both: deploy notifications-function first, then:
   #   helm upgrade fiap-games . --reuse-values \
   #     --set global.notifications.processor=lambda \

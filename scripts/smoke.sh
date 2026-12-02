@@ -176,6 +176,14 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
       [ -n "$flipped" ] && ok "after buying, the existing review turned from not bought to bought (OrderPaidEvent)" || bad "the review is still not tagged bought after the purchase"
     fi
 
+    # The notification sources (the three tabs of the admin screen): the endpoint answers for all three, each with a state, and
+    # an unavailable one carries the reason code the screen turns into advice.
+    step "Notification sources (admin tabs)"
+    SRC_JSON="$(body "${AUTH[@]}" "$BASE/api/notifications/admin/sources")"
+    SRC_LINES="$(printf '%s' "$SRC_JSON" | sed 's/},{/}\n{/g')"
+    [ "$(printf '%s\n' "$SRC_LINES" | grep -c '"source":"')" = 3 ] && ok "/api/notifications/admin/sources lists local, lambda-local and lambda" || bad "the sources endpoint did not list three sources: $SRC_JSON"
+    if printf '%s\n' "$SRC_LINES" | grep -F '"state":"disabled"' | grep -vq '"reason":"[a-z-]*"'; then bad "a source that is not available has no reason code"; else ok "every source that is not available carries a reason code"; fi
+
     # Optional: the notifications chain. EXPECT_NOTIFICATIONS says which processor must have handled the
     # purchase and the registration: local (notifications-api itself, stored in Postgres), lambda (sqs-bridge ->
     # SQS -> Lambda -> DynamoDB, all on AWS), lambda-local (the same chain on the local ElasticMQ / runner / DynamoDB
@@ -208,6 +216,12 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
           done
           [ -n "$found" ] && ok "$kind notification processed by '$src' and read back through notifications-api" || bad "no $kind notification from '$src' appeared within ~2 min (local: notifications-api logs; lambda: the DLQ and the Lambda's CloudWatch logs)"
         done
+        # The source that processed them must be listable on its own tab, and flagged as the one receiving new notifications.
+        line="$(printf '%s\n' "$SRC_LINES" | grep -F "\"source\":\"$src\"" | head -1)"
+        if printf '%s' "$line" | grep -qF '"state":"available"' && printf '%s' "$line" | grep -qF '"processing":true'; then ok "source '$src' is available and receiving notifications"; else bad "source '$src' should be available and processing, but: $line"; fi
+        rows="$(body "${AUTH[@]}" "$BASE/api/notifications/admin?source=$src&pageSize=100")"
+        if [ "$src" = local ]; then want_origin=notifications-api; else want_origin=notifications-function; fi
+        printf '%s' "$rows" | grep -qF "\"origin\":\"$want_origin\"" && ok "rows of '$src' carry origin '$want_origin'" || bad "no row of '$src' with origin '$want_origin'"
       done
     fi
   else
