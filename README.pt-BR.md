@@ -138,7 +138,7 @@ helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-val
   --set global.aws.local.enabled=true
 ```
 
-O chart sobe então mais três pods (`templates/aws/local.yaml`): `elasticmq` (SQS), `dynamodb-local` (DynamoDB, em memória) e `notifications-function-local`, o runner da [`notifications-function`](https://github.com/tc2-fiap/notifications-function), que cria a fila, a fila de mensagens mortas e as duas tabelas ao iniciar e entrega a fila ao código real da função. O `sqs-bridge` e o `notifications-api` recebem as URLs dos emuladores pelos ConfigMaps (`Sqs__ServiceUrl`, `DynamoLocal__ServiceUrl`); o Secret da AWS guarda um par de chaves de mentira, `local`. As NetworkPolicies dos três pods fazem parte do template.
+O chart sobe então mais três pods (`templates/aws/local.yaml`): `elasticmq` (SQS), `dynamodb-local` (DynamoDB, com os dados num volume) e `notifications-function-local`, o runner da [`notifications-function`](https://github.com/tc2-fiap/notifications-function), que cria a fila, a fila de mensagens mortas e as duas tabelas ao iniciar e entrega a fila ao código real da função. O `sqs-bridge` e o `notifications-api` recebem as URLs dos emuladores pelos ConfigMaps (`Sqs__ServiceUrl`, `DynamoLocal__ServiceUrl`); o Secret da AWS guarda um par de chaves de mentira, `local`. As NetworkPolicies dos três pods fazem parte do template.
 
 | Valor | Padrão | Significado |
 |---|---|---|
