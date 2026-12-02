@@ -78,7 +78,7 @@ kubectl get all -n fiap-games              # + Deployments, Services, ReplicaSet
 kubectl get pods -n fiap-games -w          # live, updates as pods start/restart
 ```
 
-Expect 13 pods once fully up (15 with the optional AWS notifications below): Postgres, RabbitMQ, MongoDB, Redis, Prometheus, Grafana, Kong, the four always-on backend services (users, catalog, orders, payments) plus platform-api, and the frontend — see `GETTING_STARTED.md` §4 for what a healthy vs. unhealthy result looks like. Each is labeled `app=<service-name>` (`app=orders-api`, `app=frontend`, etc.), which is also the fastest way to tail one service's logs or drop into its shell without typing the full pod name (the trailing hash changes on every restart/redeploy):
+Expect 14 pods once fully up (15 when the Lambda path is on, `global.notifications.processor=lambda` or `both`, see below): Postgres, RabbitMQ, MongoDB, Redis, Prometheus, Grafana, Kong, the five always-on backend services (users, catalog, orders, payments, notifications) plus platform-api, and the frontend — see `GETTING_STARTED.md` §4 for what a healthy vs. unhealthy result looks like. Each is labeled `app=<service-name>` (`app=orders-api`, `app=frontend`, etc.), which is also the fastest way to tail one service's logs or drop into its shell without typing the full pod name (the trailing hash changes on every restart/redeploy):
 
 ```bash
 kubectl logs -n fiap-games -l app=orders-api --tail=100 -f
@@ -114,22 +114,36 @@ Open it at `http://localhost/grafana` (user `admin`, password `monitoring.grafan
 
 `templates/mongo/` (MongoDB, `catalog-api`'s game reviews) and `templates/redis/` (distributed cache for `catalog-api`), each reachable only from `catalog-api`. See `../documentation/spec/notes.md` 100.
 
-## Serverless notifications (optional, AWS)
+## Notifications: who processes them (local, Lambda or both)
 
-Welcome and purchase emails are sent by an AWS Lambda, [`notifications-function`](https://github.com/tc2-fiap/notifications-function), fed from RabbitMQ by `sqs-bridge`. It needs an AWS account, so it is **off by default**: a plain `helm install` works with no cloud account, sends no emails, and simply has no notifications in the admin audit screen. To turn it on, deploy that repo's SAM stack first (its README is the step-by-step), then:
+One setting, `global.notifications.processor`, decides who handles the welcome and purchase notifications (it becomes the `Notifications__Processor` environment variable of `notifications-api`):
+
+| Value | What happens | Needs |
+|---|---|---|
+| `local` (default) | `notifications-api` consumes the events from RabbitMQ, "sends" the e-mail (to its log, `Email__Provider=console`) and stores the notification in its own Postgres schema | nothing outside the cluster |
+| `lambda` | `sqs-bridge` forwards the events to SQS; the [`notifications-function`](https://github.com/tc2-fiap/notifications-function) Lambda processes them and writes DynamoDB; `notifications-api` only reads it | an AWS account and the `global.aws.*` / `aws.*` values below |
+| `both` | both of the above, so every event shows up twice, once from each processor — for comparing them | the same as `lambda` |
+
+Every notification carries a **`source`** (`local` or `lambda`), which the admin screens show as a badge and a filter, so you can see exactly where each one was processed.
 
 ```bash
-helm install fiap-games . \
-  --set global.aws.enabled=true \
+# local: the default, nothing to set
+helm install fiap-games .
+
+# lambda (or both): deploy notifications-function first (its README is the step-by-step), then
+helm upgrade --install fiap-games . --reset-then-reuse-values \
+  --set global.notifications.processor=lambda \
   --set global.aws.queueUrl=<QueueUrl output> \
   --set global.aws.notificationsTable=<NotificationsTableName output> \
   --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
   --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
 ```
 
-The whole sequence, in order, is in [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.en-US.md); `EXPECT_NOTIFICATIONS=1 scripts/smoke.sh <url>` then adds two checks (23 in total). Use your AWS account's assigned region (`global.aws.region`, default `us-east-2`).
+Switching is just another `helm upgrade` with a different value: `sqs-bridge` and the AWS Secret only exist in `lambda`/`both`, and `notifications-api` connects to Postgres only in `local`/`both`. Use `--reset-then-reuse-values` (not `--reuse-values`) so new chart defaults are merged in; the plain flag ignores a value the chart gained since the last install. A cluster created before the local flow came back needs the `notifications` role in Postgres (its init script only runs on the first start of the database): either recreate the Postgres volume or create the role by hand with the same statements as `templates/postgres/configmap-init.yaml`.
 
-The two key pairs belong to two different IAM users with one permission each (the bridge can only send to the queue; `notifications-api` can only read the table). Keep them out of git — use `--set` or a values file outside the repo. A missing value fails at render time with a message saying which one. This adds two pods (`sqs-bridge`, `notifications-api`). See `../documentation/spec/notes.md` 102.
+The whole AWS sequence, in order, is in [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.en-US.md); use your AWS account's assigned region (`global.aws.region`, default `us-east-2`). The two key pairs belong to two different IAM users with one permission each (the bridge can only send to the queue; `notifications-api` can only read the table). Keep them out of git — use `--set` or a values file outside the repo. A missing value fails at render time with a message saying which one.
+
+`scripts/smoke.sh` checks the processor you expect: `EXPECT_NOTIFICATIONS=local|lambda|both scripts/smoke.sh <url>` (`1` means `lambda`) looks for the purchase and welcome notifications with that `source`. See `../documentation/spec/notes.md` 102 and 106.
 
 ## Renaming the namespace
 

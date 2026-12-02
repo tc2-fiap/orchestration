@@ -97,24 +97,35 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
     check "order settles on its own and is Paid (payment event crossed RabbitMQ)" Paid "$status"
     case "$(body "${UA[@]}" "$BASE/api/library")" in *"$GAME_ID"*) ok "the game appears in the user's library";; *) bad "game missing from the library";; esac
 
-    # Optional: the serverless notifications chain, only meaningful when the AWS side is deployed and
-    # global.aws.enabled is on (EXPECT_NOTIFICATIONS=1). The email itself goes to CloudWatch Logs with
-    # EmailProvider=console; what is checked here is that the Lambda ran and recorded it in DynamoDB,
-    # and that notifications-api can read it back: RabbitMQ -> sqs-bridge -> SQS -> Lambda -> DynamoDB.
-    if [ "${EXPECT_NOTIFICATIONS:-0}" = "1" ]; then
-      step "Serverless notifications (sqs-bridge → SQS → Lambda → DynamoDB → notifications-api)"
-      for kind in PurchaseConfirmation Welcome; do
-        found=""
-        for _ in $(seq 1 40); do   # up to ~2 min: SQS batching window + a Lambda cold start
-          if [ "$kind" = PurchaseConfirmation ]; then
-            out="$(body "${AUTH[@]}" "$BASE/api/notifications?orderId=$ORDER_ID")"
-          else
-            out="$(body "${AUTH[@]}" "$BASE/api/notifications/admin?type=Welcome&pageSize=100")"
-          fi
-          case "$out" in *"$kind"*) case "$out" in *"$EMAIL"*|*"$ORDER_ID"*) found=1; break;; esac;; esac
-          sleep 3
+    # Optional: the notifications chain. EXPECT_NOTIFICATIONS says which processor must have handled the
+    # purchase and the registration: local (notifications-api itself, stored in Postgres), lambda
+    # (sqs-bridge -> SQS -> Lambda -> DynamoDB) or both; "1" is kept as an alias for lambda. Each
+    # notification carries a "source" ("local" | "lambda"), which is what is checked here, together with
+    # the order id (purchase) or the fresh user's e-mail (welcome). With EmailProvider=console the e-mail
+    # itself only goes to the logs; what is proven is that it was processed, recorded and readable.
+    case "${EXPECT_NOTIFICATIONS:-0}" in
+      1|lambda) SOURCES="lambda" ;;
+      local)    SOURCES="local" ;;
+      both)     SOURCES="local lambda" ;;
+      *)        SOURCES="" ;;
+    esac
+    if [ -n "$SOURCES" ]; then
+      step "Notifications (processed by: ${SOURCES// / + })"
+      for src in $SOURCES; do
+        for kind in PurchaseConfirmation Welcome; do
+          found=""
+          for _ in $(seq 1 40); do   # up to ~2 min: the Lambda path has an SQS batching window and a cold start
+            if [ "$kind" = PurchaseConfirmation ]; then
+              out="$(body "${AUTH[@]}" "$BASE/api/notifications?orderId=$ORDER_ID")"
+            else
+              out="$(body "${AUTH[@]}" "$BASE/api/notifications/admin?type=Welcome&pageSize=100")"
+            fi
+            # One object per line, then the row must be this kind, this user/order and this source.
+            if printf '%s' "$out" | sed 's/},{/}\n{/g' | grep -F "\"type\":\"$kind\"" | grep -F "\"source\":\"$src\"" | grep -qE "$EMAIL|$ORDER_ID"; then found=1; break; fi
+            sleep 3
+          done
+          [ -n "$found" ] && ok "$kind notification processed by '$src' and read back through notifications-api" || bad "no $kind notification from '$src' appeared within ~2 min (local: notifications-api logs; lambda: the DLQ and the Lambda's CloudWatch logs)"
         done
-        [ -n "$found" ] && ok "$kind notification recorded by the Lambda and read back through notifications-api" || bad "no $kind notification appeared within ~2 min (check the DLQ and the Lambda's CloudWatch logs)"
       done
     fi
   else

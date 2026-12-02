@@ -37,6 +37,7 @@ services:
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-catalog-dev-password}
       ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-orders-dev-password}
       PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:-payments-dev-password}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-notifications-dev-password}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
@@ -241,9 +242,37 @@ services:
     pull_policy: always
     restart: unless-stopped
 
-  # --- Optional: serverless notifications (profile "aws") -----------------------------------------
-  # Needs the notifications-function stack deployed in AWS; values come from .env. Left unset, these
-  # two simply refuse to start with a message naming the missing setting.
+  # --- Notifications: WHO processes them is NOTIFICATIONS_PROCESSOR (local | lambda | both) ---------
+  #   local  (default) - notifications-api consumes the events, "sends" (console) and stores in Postgres.
+  #   lambda / both    - also start the `aws` profile (sqs-bridge); needs the notifications-function stack
+  #                      deployed in AWS, with the values below in .env (see .env.example).
+  # Every notification carries a `source` ("local" or "lambda") that the admin screen shows.
+  notifications-api:
+    image: ghcr.io/tc2-fiap/notifications-api:latest
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      <<: [*jwt, *rabbit]
+      ASPNETCORE_ENVIRONMENT: Production
+      Notifications__Processor: ${NOTIFICATIONS_PROCESSOR:-local}
+      Postgres__Host: postgres
+      Postgres__Port: "5432"
+      Postgres__Database: fiap_games
+      Postgres__Username: notifications_role
+      Postgres__Password: ${NOTIFICATIONS_DB_PASSWORD:-notifications-dev-password}
+      Postgres__SearchPath: notifications
+      Email__Provider: console
+      Dynamo__NotificationsTable: ${NOTIFICATIONS_TABLE:-}
+      Dynamo__Region: ${AWS_REGION:-us-east-2}
+      AWS_ACCESS_KEY_ID: ${READER_AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${READER_AWS_SECRET_ACCESS_KEY:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  # --- Optional: the Lambda path (profile "aws") ----------------------------------------------------
+  # Forwards RabbitMQ events to SQS for notifications-function. Only useful when NOTIFICATIONS_PROCESSOR
+  # is lambda or both. Left unset, it refuses to start with a message naming the missing setting.
   sqs-bridge:
     profiles: [aws]
     image: ghcr.io/tc2-fiap/sqs-bridge:latest
@@ -253,24 +282,9 @@ services:
       <<: *rabbit
       ASPNETCORE_ENVIRONMENT: Production
       Sqs__QueueUrl: ${SQS_QUEUE_URL:-}
-      Sqs__Region: ${AWS_REGION:-us-east-1}
+      Sqs__Region: ${AWS_REGION:-us-east-2}
       AWS_ACCESS_KEY_ID: ${BRIDGE_AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${BRIDGE_AWS_SECRET_ACCESS_KEY:-}
-    depends_on:
-      rabbitmq: { condition: service_healthy }
-
-  notifications-api:
-    profiles: [aws]
-    image: ghcr.io/tc2-fiap/notifications-api:latest
-    pull_policy: always
-    restart: unless-stopped
-    environment:
-      <<: [*jwt, *rabbit]
-      ASPNETCORE_ENVIRONMENT: Production
-      Dynamo__NotificationsTable: ${NOTIFICATIONS_TABLE:-}
-      Dynamo__Region: ${AWS_REGION:-us-east-1}
-      AWS_ACCESS_KEY_ID: ${READER_AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${READER_AWS_SECRET_ACCESS_KEY:-}
     depends_on:
       rabbitmq: { condition: service_healthy }
 

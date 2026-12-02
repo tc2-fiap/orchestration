@@ -78,7 +78,7 @@ kubectl get all -n fiap-games              # + Deployments, Services, ReplicaSet
 kubectl get pods -n fiap-games -w          # ao vivo, atualiza conforme os pods sobem/reiniciam
 ```
 
-Espere 13 pods quando tudo estiver de pé (15 com as notificações AWS opcionais abaixo): Postgres, RabbitMQ, MongoDB, Redis, Prometheus, Grafana, Kong, os quatro serviços de backend sempre ligados (users, catalog, orders, payments) mais o platform-api, e os serviços de backend e o frontend — veja `GETTING_STARTED.md` §4 para o que é um resultado saudável vs. não saudável. Cada um tem o label `app=<nome-do-serviço>` (`app=orders-api`, `app=frontend`, etc.), que também é a forma mais rápida de seguir os logs de um serviço ou entrar no shell dele sem digitar o nome completo do pod (o hash no final muda a cada reinício/redeploy):
+Espere 14 pods quando tudo estiver de pé (15 quando o caminho da Lambda está ligado, `global.notifications.processor=lambda` ou `both`, veja abaixo): Postgres, RabbitMQ, MongoDB, Redis, Prometheus, Grafana, Kong, os cinco serviços de backend sempre ligados (users, catalog, orders, payments, notifications) mais o platform-api, e os serviços de backend e o frontend — veja `GETTING_STARTED.md` §4 para o que é um resultado saudável vs. não saudável. Cada um tem o label `app=<nome-do-serviço>` (`app=orders-api`, `app=frontend`, etc.), que também é a forma mais rápida de seguir os logs de um serviço ou entrar no shell dele sem digitar o nome completo do pod (o hash no final muda a cada reinício/redeploy):
 
 ```bash
 kubectl logs -n fiap-games -l app=orders-api --tail=100 -f
@@ -114,22 +114,36 @@ Abra em `http://localhost/grafana` (usuário `admin`, senha `monitoring.grafana.
 
 `templates/mongo/` (MongoDB, avaliações de jogos do `catalog-api`) e `templates/redis/` (cache distribuído do `catalog-api`), cada um acessível só pelo `catalog-api`. Ver `../documentation/spec/notes.md` 100.
 
-## Notificações serverless (opcional, AWS)
+## Notificações: quem processa (local, Lambda ou os dois)
 
-Os e-mails de boas-vindas e de compra são enviados por uma AWS Lambda, a [`notifications-function`](https://github.com/tc2-fiap/notifications-function), alimentada a partir do RabbitMQ pelo `sqs-bridge`. Ela exige uma conta AWS, então vem **desligada por padrão**: um `helm install` simples funciona sem conta na nuvem, não envia e-mails e apenas não tem notificações na tela de auditoria do admin. Para ligar, implante primeiro a stack SAM daquele repositório (o README dele é o passo a passo) e então:
+Uma única configuração, `global.notifications.processor`, decide quem trata as notificações de boas-vindas e de compra (ela vira a variável de ambiente `Notifications__Processor` do `notifications-api`):
+
+| Valor | O que acontece | Precisa de |
+|---|---|---|
+| `local` (padrão) | o `notifications-api` consome os eventos do RabbitMQ, "envia" o e-mail (para o log dele, `Email__Provider=console`) e guarda a notificação no próprio schema do Postgres | nada fora do cluster |
+| `lambda` | o `sqs-bridge` encaminha os eventos para a SQS; a Lambda [`notifications-function`](https://github.com/tc2-fiap/notifications-function) os processa e escreve no DynamoDB; o `notifications-api` só lê | uma conta AWS e os valores `global.aws.*` / `aws.*` abaixo |
+| `both` | os dois acima, então cada evento aparece duas vezes, uma de cada processador — para compará-los | o mesmo que `lambda` |
+
+Toda notificação carrega um **`source`** (`local` ou `lambda`), que as telas do admin mostram como selo e como filtro, para você ver exatamente onde cada uma foi processada.
 
 ```bash
-helm install fiap-games . \
-  --set global.aws.enabled=true \
+# local: o padrão, nada a configurar
+helm install fiap-games .
+
+# lambda (ou both): implante a notifications-function antes (o README dela é o passo a passo), depois
+helm upgrade --install fiap-games . --reset-then-reuse-values \
+  --set global.notifications.processor=lambda \
   --set global.aws.queueUrl=<saída QueueUrl> \
   --set global.aws.notificationsTable=<saída NotificationsTableName> \
   --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
   --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
 ```
 
-A sequência completa, em ordem, está em [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.pt-BR.md); `EXPECT_NOTIFICATIONS=1 scripts/smoke.sh <url>` então acrescenta duas checagens (23 no total). Use a região atribuída à sua conta AWS (`global.aws.region`, padrão `us-east-2`).
+Trocar de modo é só outro `helm upgrade` com outro valor: o `sqs-bridge` e o Secret da AWS só existem em `lambda`/`both`, e o `notifications-api` só conecta no Postgres em `local`/`both`. Use `--reset-then-reuse-values` (não `--reuse-values`) para que os novos padrões do chart sejam incorporados; a opção simples ignora um valor que o chart ganhou depois da última instalação. Um cluster criado antes de o fluxo local voltar precisa da role `notifications` no Postgres (o script de init só roda na primeira subida do banco): recrie o volume do Postgres ou crie a role à mão com os mesmos comandos de `templates/postgres/configmap-init.yaml`.
 
-Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git — use `--set` ou um arquivo de valores fora do repositório. Um valor ausente falha na renderização com uma mensagem dizendo qual. Isso acrescenta dois pods (`sqs-bridge`, `notifications-api`). Ver `../documentation/spec/notes.md` 102.
+A sequência completa da AWS, em ordem, está em [`AWS_DEPLOY_WALKTHROUGH`](https://github.com/tc2-fiap/documentation/blob/main/technical-assessment/AWS_DEPLOY_WALKTHROUGH.pt-BR.md); use a região atribuída à sua conta AWS (`global.aws.region`, padrão `us-east-2`). Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permissão cada (o bridge só envia para a fila; o `notifications-api` só lê a tabela). Mantenha-os fora do git — use `--set` ou um arquivo de valores fora do repositório. Um valor ausente falha na renderização com uma mensagem dizendo qual.
+
+O `scripts/smoke.sh` confere o processador esperado: `EXPECT_NOTIFICATIONS=local|lambda|both scripts/smoke.sh <url>` (`1` significa `lambda`) procura as notificações de compra e de boas-vindas com aquele `source`. Veja `../documentation/spec/notes.md` 102 e 106.
 
 ## Renomeando o namespace
 

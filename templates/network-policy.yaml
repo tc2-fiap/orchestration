@@ -88,9 +88,10 @@ spec:
         - protocol: TCP
           port: 8080
 ---
-# Only the 4 Postgres-backed services (including their wait-for-postgres init
-# container, which shares the pod's own label) may reach Postgres.
-# notifications-api left this list: it reads DynamoDB now and owns no schema.
+# Only the Postgres-backed services (including their wait-for-postgres init container,
+# which shares the pod's own label) may reach Postgres. notifications-api is on the list for
+# its local flow (global.notifications.processor local or both); in lambda mode it simply
+# never connects.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -113,6 +114,7 @@ spec:
                   - catalog-api
                   - orders-api
                   - payments-api
+                  - notifications-api
       ports:
         - protocol: TCP
           port: 5432

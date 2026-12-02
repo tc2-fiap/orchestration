@@ -2,11 +2,11 @@
 # Compose twin of templates/postgres/configmap-init.yaml: one schema + one login role per
 # service, none with access to another's schema. Passwords come from the container's
 # environment, never written here. Keep the service list in step with values.yaml's
-# postgres.roles (notifications is absent on purpose: it reads DynamoDB now).
+# postgres.roles.
 set -euo pipefail
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
-$(for svc in users catalog orders payments; do
+$(for svc in users catalog orders payments notifications; do
   upper=$(echo "$svc" | tr '[:lower:]' '[:upper:]')
   pw_var="${upper}_DB_PASSWORD"
   cat <<SQL

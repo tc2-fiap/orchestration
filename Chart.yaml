@@ -9,16 +9,15 @@ dependencies:
   - name: users-api
     version: "0.1.0"
     repository: "file://../users-api/k8s"
-  # notifications-api (now a read-only view) and sqs-bridge only make sense next to the
-  # notifications-function Lambda in AWS, so both are off unless global.aws.enabled.
+  # Both are always listed; global.notifications.processor (local | lambda | both) decides what
+  # they render: notifications-api processes locally and/or reads DynamoDB, and sqs-bridge only
+  # renders for lambda/both (it has no job when the cluster processes notifications itself).
   - name: notifications-api
     version: "0.1.0"
     repository: "file://../notifications-api/k8s"
-    condition: global.aws.enabled
   - name: sqs-bridge
     version: "0.1.0"
     repository: "file://../sqs-bridge/k8s"
-    condition: global.aws.enabled
   - name: catalog-api
     version: "0.1.0"
     repository: "file://../catalog-api/k8s"

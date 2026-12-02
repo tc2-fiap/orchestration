@@ -7,18 +7,23 @@ global:
   # "could not signal for checkpoint: Permission denied"). Runs those two pods AppArmor-unconfined.
   # Test your host:  kubectl run t --image=alpine --rm -it --restart=Never -- sh -c 'sleep 9 & kill $!'
   appArmorUnconfined: false
-  # Serverless notifications (notifications-function, an AWS Lambda). OFF by default so a
-  # plain `helm install` stays zero-config and needs no cloud account: with it off, no
-  # welcome/purchase emails are sent and the admin audit screen simply has no notifications.
-  # To turn it on, deploy notifications-function first, then:
-  #   helm install fiap-games . \
-  #     --set global.aws.enabled=true \
+  # WHO processes welcome/purchase notifications (one switch, env Notifications__Processor in the pod):
+  #   local  - notifications-api consumes the events from RabbitMQ, sends (console by default) and
+  #            stores them in its own Postgres schema. No cloud account needed. The default.
+  #   lambda - notifications-function (an AWS Lambda) does it, fed by sqs-bridge through SQS; the
+  #            notifications-api only reads DynamoDB. Needs global.aws.* and aws.* below.
+  #   both   - both process every event, so each shows up twice; for comparing them.
+  # Every notification carries a `source` ("local" or "lambda") the admin screen shows.
+  notifications:
+    processor: local
+  # For lambda / both: deploy notifications-function first, then:
+  #   helm upgrade fiap-games . --reuse-values \
+  #     --set global.notifications.processor=lambda \
   #     --set global.aws.queueUrl=<QueueUrl output> \
   #     --set global.aws.notificationsTable=<NotificationsTableName output> \
   #     --set aws.bridge.accessKeyId=... --set aws.bridge.secretAccessKey=... \
   #     --set aws.reader.accessKeyId=... --set aws.reader.secretAccessKey=...
   aws:
-    enabled: false
     region: us-east-2
     queueUrl: ""
     notificationsTable: ""
@@ -58,6 +63,10 @@ postgres:
     payments:
       schema: payments
       password: "payments-dev-password"
+    # notifications-api's local flow (global.notifications.processor local or both).
+    notifications:
+      schema: notifications
+      password: "notifications-dev-password"
 
 # MongoDB: polyglot persistence for catalog-api's game reviews (schemaless,
 # high-volume). One database + one readWrite user per service, same rule as
