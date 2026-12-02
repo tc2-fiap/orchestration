@@ -62,6 +62,10 @@ spec:
     - ports:
         - protocol: TCP
           port: 8000
+{{- if .Values.kong.tls.enabled }}
+        - protocol: TCP
+          port: 8443
+{{- end }}
 ---
 # orders-api calls catalog-api directly (Catalog__BaseUrl) to price each
 # order line item -- the only direct pod-to-pod HTTP call in the system;

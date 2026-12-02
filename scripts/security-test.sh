@@ -4,8 +4,9 @@
 # (the local cluster): it sends hostile requests on purpose.
 #
 #   scripts/security-test.sh [base_url]            default http://localhost
-#   JWT_SECRET=... scripts/security-test.sh ...    optional: also forges tokens (wrong issuer, expired, unknown role) to
-#                                                  prove the services reject them. Without it those checks are skipped.
+#   Credentials are read from secrets.local.yaml / compose/.env (scripts/lib-credentials.sh). With the public key it also
+#   tries the RS256-to-HS256 "alg confusion" forgery; with the private key (a dev machine has it) it signs tokens with wrong
+#   issuer/audience/expiry to prove the services reject them. Without the keys those checks are skipped.
 #
 # ✓ = the system behaved safely.  ✗ = FINDING (a vulnerability or a missing protection).  ~ = informational.
 # Exit status is non-zero when there is at least one finding.
@@ -13,9 +14,9 @@ set -uo pipefail
 
 BASE="${1:-http://localhost}"; BASE="${BASE%/}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-admin@fiapgames.local}"
-ADMIN_PASSWORD="${ADMIN_PASSWORD:-Admin-Dev-2026!}"
-GRAFANA_DEV_PASSWORD="${GRAFANA_DEV_PASSWORD:-grafana-dev-password}"
-JWT_SECRET="${JWT_SECRET:-}"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-credentials.sh"
+# the old committed dev password: burned, must never work again (notes.md 111)
+GRAFANA_DEV_PASSWORD="grafana-dev-password"
 JWT_ISSUER="${JWT_ISSUER:-FiapGames}"
 JWT_AUDIENCE="${JWT_AUDIENCE:-FiapGames.Client}"
 
@@ -39,16 +40,20 @@ mint() { # secret, header-json, payload-json  -> signed HS256 token (or an unsig
   if [ -z "$1" ]; then printf '%s.%s.' "$h" "$p"; return; fi
   s="$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -hmac "$1" -binary | b64url)"; printf '%s.%s.%s' "$h" "$p" "$s"
 }
+mint_rs256() { # key.pem, header-json, payload-json -> RS256 token
+  local h p s; h="$(printf '%s' "$2" | b64url)"; p="$(printf '%s' "$3" | b64url)"
+  s="$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -sign "$1" -binary | b64url)"; printf '%s.%s.%s' "$h" "$p" "$s"
+}
 payload_of() { local p; p="$(printf '%s' "$1" | cut -d. -f2 | tr '_-' '/+')"; while [ $((${#p} % 4)) -ne 0 ]; do p="$p="; done; printf '%s' "$p" | base64 -d 2>/dev/null; }
 
 register_and_login() { # name -> sets USER_EMAIL, USER_TOKEN
   USER_EMAIL="sec-$1-$(date +%s)-$RANDOM@example.com"
   code -X POST -H 'Content-Type: application/json' -d "{\"name\":\"Sec $1\",\"email\":\"$USER_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/register" >/dev/null
-  USER_TOKEN="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$USER_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login" | json_str accessToken)"
+  USER_TOKEN="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$USER_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login" | json_str accessToken)"
 }
 
 step "Setup: an admin and two throwaway players (A and B)"
-ADMIN_TOKEN="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
+ADMIN_TOKEN="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
 register_and_login A; A_TOKEN="$USER_TOKEN"; A_EMAIL="$USER_EMAIL"
 register_and_login B; B_TOKEN="$USER_TOKEN"
 if [ -z "$ADMIN_TOKEN" ] || [ -z "$A_TOKEN" ] || [ -z "$B_TOKEN" ]; then bad "could not log in the admin and two players: cannot run the checks"; echo; echo "RESULT: $pass ok, $fail findings"; exit 1; fi
@@ -71,22 +76,32 @@ NONE="$(mint '' '{"alg":"none","typ":"JWT"}' "{\"sub\":\"$A_ID\",\"iss\":\"$JWT_
 expect_refused "alg=none, unsigned, claiming Admin" "$(code -H "Authorization: Bearer $NONE" "$BASE/api/orders/admin")"
 GUESS="$(mint 'secret' '{"alg":"HS256","typ":"JWT"}' "{\"sub\":\"$A_ID\",\"iss\":\"$JWT_ISSUER\",\"aud\":\"$JWT_AUDIENCE\",\"role\":\"Admin\",\"exp\":4102444800}")"
 expect_refused "HS256 signed with a guessed secret, claiming Admin" "$(code -H "Authorization: Bearer $GUESS" "$BASE/api/orders/admin")"
-if [ -n "$JWT_SECRET" ]; then
-  NOW=$(date +%s); FAR=$((NOW+3600)); PAST=$((NOW-3600))
-  forge() { mint "$JWT_SECRET" '{"alg":"HS256","typ":"JWT"}' "$1"; }
-  OK="$(forge "{\"sub\":\"$A_ID\",\"iss\":\"$JWT_ISSUER\",\"aud\":\"$JWT_AUDIENCE\",\"role\":\"Player\",\"jti\":\"x$RANDOM\",\"exp\":$FAR}")"
-  [ "$(code -H "Authorization: Bearer $OK" "$BASE/api/catalog")" = 200 ] && ok "control: a well-formed token signed with the real secret is accepted" || note "control token was not accepted: the claim checks below are not conclusive"
-  expect_refused "a validly signed token with the wrong issuer" "$(code -H "Authorization: Bearer $(forge "{\"sub\":\"$A_ID\",\"iss\":\"evil\",\"aud\":\"$JWT_AUDIENCE\",\"role\":\"Player\",\"jti\":\"y$RANDOM\",\"exp\":$FAR}")" "$BASE/api/catalog")"
-  expect_refused "a validly signed token with the wrong audience" "$(code -H "Authorization: Bearer $(forge "{\"sub\":\"$A_ID\",\"iss\":\"$JWT_ISSUER\",\"aud\":\"evil\",\"role\":\"Player\",\"jti\":\"z$RANDOM\",\"exp\":$FAR}")" "$BASE/api/catalog")"
-  expect_refused "a validly signed but expired token" "$(code -H "Authorization: Bearer $(forge "{\"sub\":\"$A_ID\",\"iss\":\"$JWT_ISSUER\",\"aud\":\"$JWT_AUDIENCE\",\"role\":\"Player\",\"jti\":\"w$RANDOM\",\"exp\":$PAST}")" "$BASE/api/catalog")"
-  ADMIN_FORGED="$(forge "{\"sub\":\"$A_ID\",\"iss\":\"$JWT_ISSUER\",\"aud\":\"$JWT_AUDIENCE\",\"role\":\"Admin\",\"jti\":\"v$RANDOM\",\"exp\":$FAR}")"
-  [ "$(code -H "Authorization: Bearer $ADMIN_FORGED" "$BASE/api/orders/admin")" = 200 ] \
-    && note "anyone holding JWT_SECRET can mint an Admin token (shared symmetric secret): the reason for notes.md 110's asymmetric JWT" \
-    || ok "a token forged with the secret and role Admin is refused"
+ATTACKER_KEY="$(mktemp)"; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$ATTACKER_KEY" 2>/dev/null
+NOW=$(date +%s); FAR=$((NOW+3600)); PAST=$((NOW-3600))
+claims() { printf '{"sub":"%s","iss":"%s","aud":"%s","role":"%s","jti":"%s%s","exp":%s}' "$A_ID" "$1" "$2" "$3" "$4" "$RANDOM" "$5"; }
+RS='{"alg":"RS256","typ":"JWT"}'
+expect_refused "RS256 signed with the attacker's own key, claiming Admin" "$(code -H "Authorization: Bearer $(mint_rs256 "$ATTACKER_KEY" "$RS" "$(claims "$JWT_ISSUER" "$JWT_AUDIENCE" Admin a $FAR)")" "$BASE/api/orders/admin")"
+if [ -n "$JWT_PUBLIC_KEY_FILE" ]; then
+  # alg confusion: HS256 keyed with the public key's PEM text, the classic attack on RS256 verifiers
+  CONF="$(mint "$(cat "$JWT_PUBLIC_KEY_FILE")" '{"alg":"HS256","typ":"JWT"}' "$(claims "$JWT_ISSUER" "$JWT_AUDIENCE" Admin b $FAR)")"
+  expect_refused "HS256 keyed with the public key (alg confusion), claiming Admin" "$(code -H "Authorization: Bearer $CONF" "$BASE/api/orders/admin")"
 else
-  note "JWT_SECRET not set: skipped the forged-claim checks (wrong issuer, wrong audience, expired)"
+  note "public key not found: skipped the alg-confusion check"
 fi
-LOGOUT_TOKEN="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$A_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login" | json_str accessToken)"
+if [ -n "$JWT_PRIVATE_KEY_FILE" ]; then
+  forge() { mint_rs256 "$JWT_PRIVATE_KEY_FILE" "$RS" "$1"; }
+  [ "$(code -H "Authorization: Bearer $(forge "$(claims "$JWT_ISSUER" "$JWT_AUDIENCE" Player c $FAR)")" "$BASE/api/catalog")" = 200 ] && ok "control: a well-formed token signed with the real private key is accepted" || note "control token was not accepted: the claim checks below are not conclusive"
+  expect_refused "a validly signed token with the wrong issuer" "$(code -H "Authorization: Bearer $(forge "$(claims evil "$JWT_AUDIENCE" Player d $FAR)")" "$BASE/api/catalog")"
+  expect_refused "a validly signed token with the wrong audience" "$(code -H "Authorization: Bearer $(forge "$(claims "$JWT_ISSUER" evil Player e $FAR)")" "$BASE/api/catalog")"
+  expect_refused "a validly signed but expired token" "$(code -H "Authorization: Bearer $(forge "$(claims "$JWT_ISSUER" "$JWT_AUDIENCE" Player f $PAST)")" "$BASE/api/catalog")"
+else
+  note "private key not found: skipped the claim checks (wrong issuer, wrong audience, expired); only users-api holds that key in the cluster, by design"
+fi
+rm -f "$ATTACKER_KEY"
+# the cookie is the browser's credential: it must not be accepted for a write without the CSRF header, nor for a tampered value
+expect_refused "a garbage value in the session cookie" "$(code -H 'Cookie: fiap_session=not.a.jwt' "$BASE/api/catalog")"
+expect_refused "a cookie-authenticated write without X-Requested-With (CSRF)" "$(code -X POST -H "Cookie: fiap_session=$A_TOKEN" -H 'Content-Type: application/json' -d '{}' "$BASE/api/orders")"
+LOGOUT_TOKEN="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$A_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login" | json_str accessToken)"
 code -X POST -H "Authorization: Bearer $LOGOUT_TOKEN" "$BASE/api/users/logout" >/dev/null
 expect_refused "a token reused after logout (revocation)" "$(code -H "Authorization: Bearer $LOGOUT_TOKEN" "$BASE/api/catalog")"
 
@@ -108,7 +123,7 @@ expect_refused "a Player deletes a game" "$(code -X DELETE "${BH[@]}" "$BASE/api
 expect_refused "a Player moderates a review" "$(code -X DELETE "${BH[@]}" -H 'Content-Type: application/json' -d '{"reasonCode":"Spam","note":"x"}' "$BASE/api/catalog/$GAME_ID/reviews/00000000-0000-0000-0000-000000000001")"
 EMAIL_M="sec-mass-$(date +%s)-$RANDOM@example.com"
 body -X POST -H 'Content-Type: application/json' -d "{\"name\":\"Mass\",\"email\":\"$EMAIL_M\",\"password\":\"Sec-Test-2026!xyz\",\"role\":\"Admin\",\"isAdmin\":true}" "$BASE/api/users/register" >/dev/null
-MT="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL_M\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login" | json_str accessToken)"
+MT="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL_M\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login" | json_str accessToken)"
 case "$(payload_of "$MT")" in *'"Admin"'*) bad "mass assignment: registering with role=Admin produced an Admin";; *) ok "mass assignment: registering with role=Admin still produced a Player";; esac
 case "$(body "${BH[@]}" "$BASE/api/users/names?ids=$A_ID")" in *"@"*|*mail*) bad "the names route leaks an e-mail";; *) ok "the names route returns no e-mail";; esac
 
@@ -121,8 +136,8 @@ if [ "$TOTAL_PCT" = "$TOTAL_ALL" ] && [ -n "$TOTAL_ALL" ]; then bad "LIKE wildca
 no_5xx "a Mongo operator object where a number is expected" "$(code -X PUT "${AH[@]}" -H 'Content-Type: application/json' -d '{"rating":{"$gt":0},"comment":{"$ne":null}}' "$BASE/api/catalog/$GAME_ID/reviews/mine")"
 expect_refused "a rating of 9" "$(code -X PUT "${AH[@]}" -H 'Content-Type: application/json' -d '{"rating":9}' "$BASE/api/catalog/$GAME_ID/reviews/mine")"
 expect_refused "a 1001-character review comment" "$(code -X PUT "${AH[@]}" -H 'Content-Type: application/json' -d "{\"rating\":3,\"comment\":\"$(printf 'x%.0s' $(seq 1 1001))\"}" "$BASE/api/catalog/$GAME_ID/reviews/mine")"
-no_5xx "malformed JSON" "$(code -X POST -H 'Content-Type: application/json' -d '{"email":' "$BASE/api/users/login")"
-no_5xx "a body that is not JSON" "$(code -X POST -H 'Content-Type: application/json' -d 'hello' "$BASE/api/users/login")"
+no_5xx "malformed JSON" "$(code -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d '{"email":' "$BASE/api/users/login")"
+no_5xx "a body that is not JSON" "$(code -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d 'hello' "$BASE/api/users/login")"
 no_5xx "an invalid GUID in the path" "$(code "${AH[@]}" "$BASE/api/catalog/not-a-guid")"
 no_5xx "a negative page" "$(code "${AH[@]}" "$BASE/api/catalog?page=-5&pageSize=-1")"
 N="$(body "${AH[@]}" "$BASE/api/catalog?pageSize=100000" | grep -o '"id":"' | wc -l)"
@@ -139,8 +154,8 @@ rm -f "$BIGFILE"
 # ------------------------------------------------------------------------------------------------ abuse
 step "Abuse: brute force, rate limit, methods, CORS"
 register_and_login L; L_EMAIL="$USER_EMAIL"
-for _ in 1 2 3 4 5 6; do code -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$L_EMAIL\",\"password\":\"wrong-password-1\"}" "$BASE/api/users/login" >/dev/null; done
-expect_refused "the right password after 6 wrong ones (account lockout)" "$(code -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$L_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login")"
+for _ in 1 2 3 4 5 6; do code -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$L_EMAIL\",\"password\":\"wrong-password-1\"}" "$BASE/api/users/login" >/dev/null; done
+expect_refused "the right password after 6 wrong ones (account lockout)" "$(code -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$L_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/login")"
 expect_refused "the TRACE method" "$(code -X TRACE "$BASE/api/catalog")"
 case "$(hdrs -H 'Origin: https://evil.example' "${AH[@]}" "$BASE/api/catalog" | tr 'A-Z' 'a-z')" in *"access-control-allow-origin"*) bad "CORS: an arbitrary Origin is allowed";; *) ok "CORS: no Access-Control-Allow-Origin for an arbitrary Origin";; esac
 OPT="$(hdrs -X OPTIONS -H 'Origin: https://evil.example' -H 'Access-Control-Request-Method: DELETE' "$BASE/api/catalog" | tr 'A-Z' 'a-z')"
@@ -155,7 +170,7 @@ done
 case "$H" in *"nginx/"*) bad "the front page announces the nginx version ($(printf '%s' "$H" | grep -i '^server:' | tr -d '\r'))";; *) ok "the front page does not announce a server version";; esac
 API_H="$(hdrs "${AH[@]}" "$BASE/api/catalog")"
 case "$(printf '%s' "$API_H" | tr 'A-Z' 'a-z')" in *"server: kestrel"*|*"x-powered-by"*|*"server: kong"*|*"via: kong"*) bad "an API response announces its stack ($(printf '%s' "$API_H" | grep -iE '^(server|x-powered-by|via):' | tr -d '\r' | tr '\n' ' '))";; *) ok "an API response does not announce its stack";; esac
-ERR="$(body -X POST -H 'Content-Type: application/json' -d '{"email":' "$BASE/api/users/login")"
+ERR="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d '{"email":' "$BASE/api/users/login")"
 case "$ERR" in *"Microsoft."*|*" at "*|*"StackTrace"*|*"Exception"*) bad "an error body leaks a stack trace or exception type";; *) ok "an error body leaks no stack trace";; esac
 case "$(body "$BASE/swagger/index.html")" in *swagger-ui*|*"Swagger UI"*) bad "Swagger UI is reachable through the gateway";; *) ok "Swagger UI is not reachable through the gateway";; esac
 expect_refused "a service's swagger.json with a valid token" "$(code "${AH[@]}" "$BASE/api/users/swagger/v1/swagger.json")"
@@ -174,8 +189,8 @@ for prov in abacatepay mercadopago; do
   c="$(code -X POST -H 'Content-Type: application/json' -d '{"event":"billing.paid","data":{"id":"fake"}}' "$BASE/api/payments/webhooks/$prov")"
   case "$c" in 2*) bad "the $prov webhook (public) accepted an unsigned payload → $c";; 5*) bad "the $prov webhook crashed on an unsigned payload → $c";; *) ok "the $prov webhook refuses an unsigned payload → $c";; esac
 done
-KNOWN="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$A_EMAIL\",\"password\":\"definitely-wrong-1A!\"}" "$BASE/api/users/login")"
-UNKNOWN="$(body -X POST -H 'Content-Type: application/json' -d '{"email":"no-such-user-xyz@example.com","password":"definitely-wrong-1A!"}' "$BASE/api/users/login")"
+KNOWN="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$A_EMAIL\",\"password\":\"definitely-wrong-1A!\"}" "$BASE/api/users/login")"
+UNKNOWN="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d '{"email":"no-such-user-xyz@example.com","password":"definitely-wrong-1A!"}' "$BASE/api/users/login")"
 [ "$(printf '%s' "$KNOWN" | sed 's/"traceId":"[^"]*"//')" = "$(printf '%s' "$UNKNOWN" | sed 's/"traceId":"[^"]*"//')" ] \
   && ok "login says the same thing for a known and an unknown e-mail" || note "login answers differ between a known and an unknown e-mail (user enumeration)"
 DUP="$(code -X POST -H 'Content-Type: application/json' -d "{\"name\":\"d\",\"email\":\"$A_EMAIL\",\"password\":\"Sec-Test-2026!xyz\"}" "$BASE/api/users/register")"
@@ -183,7 +198,7 @@ DUP="$(code -X POST -H 'Content-Type: application/json' -d "{\"name\":\"d\",\"em
 
 step "Rate limiting (last, because it makes the auth routes answer 429 for a while)"
 got429=0
-for _ in $(seq 1 45); do [ "$(code -X POST -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"x"}' "$BASE/api/users/login")" = 429 ] && got429=1 && break; done
+for _ in $(seq 1 45); do [ "$(code -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"x"}' "$BASE/api/users/login")" = 429 ] && got429=1 && break; done
 [ "$got429" = 1 ] && ok "the login route is rate limited (429 within 45 attempts)" || bad "45 rapid login attempts were never rate limited"
 
 echo

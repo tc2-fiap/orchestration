@@ -20,6 +20,7 @@ spec:
       annotations:
         # Declarative config is read once at boot -- roll the pod when it changes.
         checksum/config: {{ include (print $.Template.BasePath "/kong/secret.yaml") . | sha256sum }}
+        checksum/tls: {{ include (print $.Template.BasePath "/kong/tls-secret.yaml") . | sha256sum }}
     spec:
 {{- if eq .Values.kong.expose.mode "hostPort" }}
       # mode hostPort (the default, what kind needs): kind maps host ports 80/443 to the node
@@ -45,6 +46,13 @@ spec:
               {{- if eq .Values.kong.expose.mode "hostPort" }}
               hostPort: {{ .Values.kong.expose.hostPort }}
               {{- end }}
+            {{- if .Values.kong.tls.enabled }}
+            - name: proxy-ssl
+              containerPort: 8443
+              {{- if eq .Values.kong.expose.mode "hostPort" }}
+              hostPort: {{ .Values.kong.tls.hostPort }}
+              {{- end }}
+            {{- end }}
             - name: status
               containerPort: 8100
           env:
@@ -56,7 +64,13 @@ spec:
             - name: KONG_DECLARATIVE_CONFIG
               value: /kong/declarative/kong.yml
             - name: KONG_PROXY_LISTEN
-              value: "0.0.0.0:8000"
+              value: {{ if .Values.kong.tls.enabled }}"0.0.0.0:8000, 0.0.0.0:8443 ssl"{{ else }}"0.0.0.0:8000"{{ end }}
+            {{- if .Values.kong.tls.enabled }}
+            - name: KONG_SSL_CERT
+              value: /kong/tls/tls.crt
+            - name: KONG_SSL_CERT_KEY
+              value: /kong/tls/tls.key
+            {{- end }}
             - name: KONG_STATUS_LISTEN
               value: "0.0.0.0:8100"
             - name: KONG_ADMIN_LISTEN
@@ -94,7 +108,17 @@ spec:
             - name: declarative-config
               mountPath: /kong/declarative
               readOnly: true
+            {{- if .Values.kong.tls.enabled }}
+            - name: tls
+              mountPath: /kong/tls
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if .Values.kong.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: kong-tls
+        {{- end }}
         - name: declarative-config
           secret:
             secretName: kong-declarative-config
@@ -123,3 +147,11 @@ spec:
       {{- if eq .Values.kong.expose.mode "nodePort" }}
       nodePort: {{ .Values.kong.expose.nodePort }}
       {{- end }}
+    {{- if .Values.kong.tls.enabled }}
+    - name: proxy-ssl
+      port: 443
+      targetPort: 8443
+      {{- if eq .Values.kong.expose.mode "nodePort" }}
+      nodePort: {{ .Values.kong.tls.nodePort }}
+      {{- end }}
+    {{- end }}

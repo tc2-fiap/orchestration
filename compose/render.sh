@@ -6,7 +6,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."   # orchestration repo root
 
 if [ -f compose/.env ]; then set -a; . compose/.env; set +a; fi
-JWT_SECRET="${JWT_SECRET:-dev-only-secret-change-me-please-32chars-min}"
 RATE_LIMIT="${RATE_LIMIT_PER_MINUTE:-600}"
 
 OUT=compose/generated
@@ -21,12 +20,18 @@ trap 'rm -rf "$WORK"' EXIT
 cp -r templates files values.yaml "$WORK"/
 printf 'apiVersion: v2\nname: compose-render\nversion: 0.0.0\n' > "$WORK/Chart.yaml"
 
+# The public key travels in a values file (a PEM has newlines, which --set cannot carry). .env stores it \n-escaped.
+{
+  printf 'compose:\n  render: true\njwt:\n  publicKeyPem: |\n'
+  printf '%b' "${JWT_PUBLIC_KEY_PEM:-}" | sed 's/^/    /'
+} > "$WORK/render-values.yaml"
+
 helm_template() {
-  local flags=(--set "jwt.secret=$JWT_SECRET" --set "kong.rateLimitPerMinute=$RATE_LIMIT" --show-only "$1")
+  local flags=(--set "kong.rateLimitPerMinute=$RATE_LIMIT" --show-only "$1")
   if command -v helm >/dev/null 2>&1; then
-    helm template fiap-games "$WORK" "${flags[@]}"
+    helm template fiap-games "$WORK" -f "$WORK/render-values.yaml" "${flags[@]}"
   else
-    docker run --rm -v "$WORK":/chart alpine/helm:latest template fiap-games /chart "${flags[@]}"
+    docker run --rm -v "$WORK":/chart alpine/helm:latest template fiap-games /chart -f /chart/render-values.yaml "${flags[@]}"
   fi
 }
 

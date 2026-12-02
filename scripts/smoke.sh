@@ -17,9 +17,9 @@ BASE="${1:-http://localhost}"
 BASE="${BASE%/}"
 WAIT_SECONDS="${WAIT_SECONDS:-240}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-admin@fiapgames.local}"
-ADMIN_PASSWORD="${ADMIN_PASSWORD:-Admin-Dev-2026!}"
 GRAFANA_USER="${GRAFANA_USER:-admin}"
-GRAFANA_PASSWORD="${GRAFANA_PASSWORD:-grafana-dev-password}"
+# No default secret exists: the generated ones are read from secrets.local.yaml / compose/.env (notes.md 111)
+. "$(dirname "${BASH_SOURCE[0]}")/lib-credentials.sh"
 
 pass=0; fail=0
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; pass=$((pass+1)); }
@@ -47,9 +47,22 @@ check "garbage token → 401" 401 "$(code -H 'Authorization: Bearer not.a.jwt' "
 check "admin route without token → 401" 401 "$(code "$BASE/api/platform/admin/pods")"
 
 step "Login (users-api via Kong)"
-ADMIN_TOKEN="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
+ADMIN_TOKEN="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
 [ -n "$ADMIN_TOKEN" ] && ok "seeded admin logs in and receives a JWT" || { bad "seeded admin login returned no token"; }
 AUTH=(-H "Authorization: Bearer $ADMIN_TOKEN")
+
+step "Browser session (HttpOnly cookie, notes.md 111)"
+JAR="$(mktemp)"
+LOGIN_HEADERS="$(curl -s -D - -o "$JAR.body" -m 20 -c "$JAR" -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" "$BASE/api/users/login")"
+printf '%s' "$LOGIN_HEADERS" | grep -qi '^set-cookie: fiap_session=.*httponly' && ok "login sets the fiap_session cookie as HttpOnly" || bad "login did not set an HttpOnly fiap_session cookie"
+printf '%s' "$LOGIN_HEADERS" | grep -qi '^set-cookie: fiap_session=.*samesite=strict' && ok "the cookie is SameSite=Strict" || bad "the cookie is not SameSite=Strict"
+grep -q '"accessToken":"' "$JAR.body" && bad "the login body hands the token to scripts" || ok "the login body does not carry the token"
+check "the cookie alone authenticates GET /api/users/me → 200" 200 "$(code -b "$JAR" "$BASE/api/users/me")"
+check "a cookie write without X-Requested-With (CSRF) → 403" 403 "$(code -b "$JAR" -X POST "$BASE/api/users/logout")"
+check "a cookie write flagged cross-site → 403" 403 "$(code -b "$JAR" -X POST -H 'X-Requested-With: fiap-web' -H 'Sec-Fetch-Site: cross-site' "$BASE/api/users/logout")"
+check "logout from the app (with X-Requested-With) → 204" 204 "$(code -b "$JAR" -c "$JAR" -X POST -H 'X-Requested-With: fiap-web' "$BASE/api/users/logout")"
+check "the revoked/cleared session is refused → 401" 401 "$(code -b "$JAR" "$BASE/api/users/me")"
+rm -f "$JAR" "$JAR.body"
 
 step "Catalog (Postgres + Redis cache)"
 CATALOG="$(body "${AUTH[@]}" "$BASE/api/catalog?pageSize=5")"
@@ -84,7 +97,7 @@ done
 step "Event-driven purchase flow (RabbitMQ): register → order → payment → Paid"
 EMAIL="smoke-$(date +%s)-$RANDOM@example.com"; PASSWORD='Smoke-Test-2026!xyz'
 check "register a fresh user → 201" 201 "$(code -X POST -H 'Content-Type: application/json' -d "{\"name\":\"Smoke Test\",\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/register")"
-TOKEN="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
+TOKEN="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
 if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
   UA=(-H "Authorization: Bearer $TOKEN")
   ORDER="$(body -X POST "${UA[@]}" -H 'Content-Type: application/json' -d "{\"gameIds\":[\"$GAME_ID\"]}" "$BASE/api/orders")"
@@ -109,7 +122,7 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
     # A second, uninvolved player: what everyone else sees (the author, unlike them, still sees their own removed review).
     EMAIL_B="smoke-b-$(date +%s)-$RANDOM@example.com"
     code -X POST -H 'Content-Type: application/json' -d "{\"name\":\"Other Player\",\"email\":\"$EMAIL_B\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/register" >/dev/null
-    TOKEN_B="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL_B\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
+    TOKEN_B="$(body -X POST -H 'X-Return-Token: true' -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL_B\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
     UB=(-H "Authorization: Bearer $TOKEN_B")
     MINE="$(body -X PUT "${UA[@]}" -H 'Content-Type: application/json' -d '{"rating":3,"comment":"bought it, it is fine"}' "$R/mine")"
     REVIEW_ID="$(printf '%s' "$MINE" | json_str id)"

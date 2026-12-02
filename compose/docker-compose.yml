@@ -8,12 +8,13 @@
 #   docker compose --profile aws up -d          (+ serverless notifications, needs AWS — see .env.example)
 #
 # Not here, because it needs the Kubernetes API: platform-api (the admin System Health page).
-# Every default below is the same local-dev placeholder the chart's values.yaml uses.
+# No secret has a default: `scripts/gen-secrets.sh --compose` writes compose/.env (git-ignored) with random ones
+# (`make up` does it for you the first time). notes.md 111.
 
 name: fiap-games
 
 x-jwt: &jwt
-  Jwt__Secret: ${JWT_SECRET:-dev-only-secret-change-me-please-32chars-min}
+  Jwt__PublicKeyPem: ${JWT_PUBLIC_KEY_PEM:?run scripts/gen-secrets.sh --compose}
   Jwt__Issuer: FiapGames
   Jwt__Audience: FiapGames.Client
   Jwt__ExpiryMinutes: "60"
@@ -22,7 +23,7 @@ x-rabbit: &rabbit
   RabbitMq__Host: rabbitmq
   RabbitMq__VirtualHost: "/"
   RabbitMq__Username: fiap
-  RabbitMq__Password: ${RABBITMQ_PASSWORD:-rabbitmq-dev-password}
+  RabbitMq__Password: ${RABBITMQ_PASSWORD:?run scripts/gen-secrets.sh --compose}
 
 services:
   # --- Infrastructure ---------------------------------------------------------------------------
@@ -31,13 +32,13 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres-dev-password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-secrets.sh --compose}
       POSTGRES_DB: fiap_games
-      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD:-users-dev-password}
-      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-catalog-dev-password}
-      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-orders-dev-password}
-      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:-payments-dev-password}
-      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-notifications-dev-password}
+      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
@@ -56,7 +57,7 @@ services:
     user: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: fiap
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbitmq-dev-password}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?run scripts/gen-secrets.sh --compose}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
@@ -71,9 +72,9 @@ services:
     command: ["--wiredTigerCacheSizeGB", "0.25"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-mongo-root-dev-password}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?run scripts/gen-secrets.sh --compose}
       CATALOG_MONGO_USER: catalog_role
-      CATALOG_MONGO_PASSWORD: ${CATALOG_MONGO_PASSWORD:-catalog-mongo-dev-password}
+      CATALOG_MONGO_PASSWORD: ${CATALOG_MONGO_PASSWORD:?run scripts/gen-secrets.sh --compose}
       CATALOG_MONGO_DB: catalog_reviews
     volumes:
       - mongo-data:/data/db
@@ -88,7 +89,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis-dev-password}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/gen-secrets.sh --compose}
     command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --save '' --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru"]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
@@ -129,7 +130,7 @@ services:
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-grafana-dev-password}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run scripts/gen-secrets.sh --compose}
       GF_SERVER_ROOT_URL: http://localhost:${GATEWAY_PORT:-80}/grafana/
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
       GF_USERS_ALLOW_SIGN_UP: "false"
@@ -155,13 +156,14 @@ services:
       Postgres__Port: "5432"
       Postgres__Database: fiap_games
       Postgres__Username: users_role
-      Postgres__Password: ${USERS_DB_PASSWORD:-users-dev-password}
+      Postgres__Password: ${USERS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
       Postgres__SearchPath: users
       Google__ClientId: ""
       Admin__Email: admin@fiapgames.local
-      Admin__Password: Admin-Dev-2026!
+      Admin__Password: ${ADMIN_PASSWORD:?run scripts/gen-secrets.sh --compose}
+      Jwt__PrivateKeyPem: ${JWT_PRIVATE_KEY_PEM:?run scripts/gen-secrets.sh --compose}
       Player__Email: player@fiapgames.local
-      Player__Password: Player-Dev-2026!
+      Player__Password: ${PLAYER_PASSWORD:?run scripts/gen-secrets.sh --compose}
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -177,16 +179,16 @@ services:
       Postgres__Port: "5432"
       Postgres__Database: fiap_games
       Postgres__Username: catalog_role
-      Postgres__Password: ${CATALOG_DB_PASSWORD:-catalog-dev-password}
+      Postgres__Password: ${CATALOG_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
       Postgres__SearchPath: catalog
       Mongo__Host: mongo
       Mongo__Port: "27017"
       Mongo__Database: catalog_reviews
       Mongo__Username: catalog_role
-      Mongo__Password: ${CATALOG_MONGO_PASSWORD:-catalog-mongo-dev-password}
+      Mongo__Password: ${CATALOG_MONGO_PASSWORD:?run scripts/gen-secrets.sh --compose}
       Redis__Host: redis
       Redis__Port: "6379"
-      Redis__Password: ${REDIS_PASSWORD:-redis-dev-password}
+      Redis__Password: ${REDIS_PASSWORD:?run scripts/gen-secrets.sh --compose}
       Quotation__FrankfurterBaseUrl: https://api.frankfurter.dev
       Quotation__ExchangeRateApiBaseUrl: https://open.er-api.com
       Quotation__CacheTtlMinutes: "60"
@@ -209,7 +211,7 @@ services:
       Postgres__Port: "5432"
       Postgres__Database: fiap_games
       Postgres__Username: orders_role
-      Postgres__Password: ${ORDERS_DB_PASSWORD:-orders-dev-password}
+      Postgres__Password: ${ORDERS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
       Postgres__SearchPath: orders
       Catalog__BaseUrl: http://catalog-api:8080
     depends_on:
@@ -227,7 +229,7 @@ services:
       Postgres__Port: "5432"
       Postgres__Database: fiap_games
       Postgres__Username: payments_role
-      Postgres__Password: ${PAYMENTS_DB_PASSWORD:-payments-dev-password}
+      Postgres__Password: ${PAYMENTS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
       Postgres__SearchPath: payments
       PaymentGateway__Providers: simulated
       PaymentGateway__ProcessingDelaySeconds: "5"
@@ -261,7 +263,7 @@ services:
       Postgres__Port: "5432"
       Postgres__Database: fiap_games
       Postgres__Username: notifications_role
-      Postgres__Password: ${NOTIFICATIONS_DB_PASSWORD:-notifications-dev-password}
+      Postgres__Password: ${NOTIFICATIONS_DB_PASSWORD:?run scripts/gen-secrets.sh --compose}
       Postgres__SearchPath: notifications
       Email__Provider: console
       Dynamo__NotificationsTable: ${NOTIFICATIONS_TABLE:-}

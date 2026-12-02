@@ -1,12 +1,15 @@
-.PHONY: render up aws down clean logs ps smoke
+.PHONY: secrets render up aws down clean logs ps smoke
+
+secrets:  ## generate compose/.env (random passwords + JWT key pair) if it does not exist yet
+	@[ -f .env ] || ../scripts/gen-secrets.sh --compose
 
 render:   ## regenerate compose/generated/ from the Helm templates
 	./render.sh
 
-up: render  ## start the whole system (http://localhost)
+up: secrets render  ## start the whole system (http://localhost)
 	docker compose up -d --wait --wait-timeout 240
 
-aws: render ## same, plus serverless notifications (needs AWS values in .env)
+aws: secrets render ## same, plus serverless notifications (needs AWS values in .env)
 	docker compose --profile aws up -d
 
 down:     ## stop everything, keep the data

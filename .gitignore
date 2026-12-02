@@ -7,3 +7,7 @@ charts/*.tgz
 # OS junk
 .DS_Store
 Thumbs.db
+
+# Generated secrets (scripts/gen-secrets.sh): never commit
+secrets.local.yaml
+compose/.env

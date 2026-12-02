@@ -1,0 +1,22 @@
+{{- /*
+  The chart ships NO secret. Fail the install (not a pod, later) with the full list of what is missing, and tell
+  how to generate it. Compose render passes `compose.render=true` because it renders only Kong/Prometheus/Grafana
+  config and never needs the real values.
+*/ -}}
+{{- if not (.Values.compose).render }}
+{{- $missing := list }}
+{{- if not .Values.postgres.superuserPassword }}{{ $missing = append $missing "postgres.superuserPassword" }}{{ end }}
+{{- range $name, $role := .Values.postgres.roles }}{{ if not $role.password }}{{ $missing = append $missing (printf "postgres.roles.%s.password" $name) }}{{ end }}{{ end }}
+{{- if not .Values.mongo.rootPassword }}{{ $missing = append $missing "mongo.rootPassword" }}{{ end }}
+{{- if not .Values.mongo.catalog.password }}{{ $missing = append $missing "mongo.catalog.password" }}{{ end }}
+{{- if not .Values.redis.password }}{{ $missing = append $missing "redis.password" }}{{ end }}
+{{- if not .Values.rabbitmq.password }}{{ $missing = append $missing "rabbitmq.password" }}{{ end }}
+{{- if not .Values.monitoring.grafana.adminPassword }}{{ $missing = append $missing "monitoring.grafana.adminPassword" }}{{ end }}
+{{- if not .Values.jwt.privateKeyPem }}{{ $missing = append $missing "jwt.privateKeyPem" }}{{ end }}
+{{- if not .Values.jwt.publicKeyPem }}{{ $missing = append $missing "jwt.publicKeyPem" }}{{ end }}
+{{- if not .Values.admin.password }}{{ $missing = append $missing "admin.password" }}{{ end }}
+{{- if not .Values.player.password }}{{ $missing = append $missing "player.password" }}{{ end }}
+{{- if $missing }}
+{{- fail (printf "\n\nMissing secrets (this chart has no default passwords or keys):\n  - %s\n\nGenerate them once and install with them:\n  scripts/gen-secrets.sh\n  helm install fiap-games . -f secrets.local.yaml\n" (join "\n  - " $missing)) }}
+{{- end }}
+{{- end }}

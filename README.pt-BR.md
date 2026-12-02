@@ -6,10 +6,12 @@ O chart Helm guarda-chuva do sistema distribuído: infraestrutura compartilhada 
 
 ## Início rápido
 
+**Antes de qualquer `helm install`:** o chart não traz nenhum segredo. Rode `scripts/gen-secrets.sh` (escreve `secrets.local.yaml`, fora do git; `--tls` junta um certificado autoassinado) e some `-f secrets.local.yaml` a cada `helm install` abaixo. No Compose, `make -C compose up` gera o `compose/.env`. Ver `../documentation/spec/notes.md` 111.
+
 ```bash
 kind create cluster --config kind/cluster-config.yaml
 helm dependency update
-helm install fiap-games .
+helm install fiap-games . -f secrets.local.yaml
 ```
 
 Veja `../documentation/getting-started/GETTING_STARTED.pt-BR.md` se você já tem o repositório `documentation` clonado como irmão, ou [github.com/tc2-fiap/documentation](https://github.com/tc2-fiap/documentation/blob/main/getting-started/GETTING_STARTED.pt-BR.md) ([English](https://github.com/tc2-fiap/documentation/blob/main/getting-started/GETTING_STARTED.en-US.md)) caso contrário, para a lista completa de pré-requisitos, os passos de verificação e um passo a passo completo de demonstração (cadastro, compra de um jogo, observar `Pending → Paid`, trilha de auditoria de admin).
@@ -32,7 +34,7 @@ curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="--disable traefik --write-kubec
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml          # só neste shell
 kubectl get nodes                                      # espere Ready
 helm dependency update
-helm install fiap-games . --set kong.expose.mode=loadBalancer
+helm install fiap-games . -f secrets.local.yaml --set kong.expose.mode=loadBalancer
 kubectl wait --namespace fiap-games --for=condition=ready pod --all --timeout=300s
 scripts/smoke.sh http://localhost
 # para remover depois:  /usr/local/bin/k3s-uninstall.sh
@@ -46,7 +48,7 @@ scripts/smoke.sh http://localhost
 
 ```bash
 minikube start --cni=calico                           # um CNI que aplica NetworkPolicy
-helm install fiap-games . --set kong.expose.mode=nodePort \
+helm install fiap-games . -f secrets.local.yaml --set kong.expose.mode=nodePort \
   --set monitoring.grafana.rootUrl=http://$(minikube ip):30080/grafana/
 scripts/smoke.sh http://$(minikube ip):30080
 ```
@@ -92,7 +94,7 @@ Se tiver o [`k9s`](https://k9scli.io/) instalado, `k9s -n fiap-games` dá um das
 
 ```
 Chart.yaml        # chart guarda-chuva — depende dos seis subcharts de serviço
-values.yaml        # roles/schemas do Postgres, RabbitMQ, segredo JWT, seed de admin, chave do Resend
+values.yaml        # roles/schemas do Postgres, RabbitMQ, chaves JWT, seed de admin e player (sem valores: `scripts/gen-secrets.sh` gera os segredos), chave do Resend
 templates/          # namespace, Postgres, RabbitMQ, Kong (config do gateway), Secrets de admin/resend
 kind/               # configuração do cluster local
 charts/             # arquivos de subchart resolvidos (gerados por `helm dependency update`)
@@ -102,7 +104,7 @@ Cada repositório de backend e o frontend possuem seu próprio subchart sob seu 
 
 ## API Gateway (Kong)
 
-O Kong é o único ponto de entrada do sistema (`templates/kong/`), em modo sem banco: rotas e políticas são um arquivo declarativo, renderizado no Secret `kong-declarative-config`, versionado aqui. Ele valida o JWT (HS256, mesmo segredo de assinatura do `users-api`) em toda rota `/api/*`, exceto `/api/users/{config,register,login}` e `/api/payments/webhooks`, e então roteia ao serviço certo; os serviços continuam validando o token por conta própria. Também aplica limite de requisições por IP e um id de correlação. Ver `../documentation/spec/notes.md` 99.
+O Kong é o único ponto de entrada do sistema (`templates/kong/`), em modo sem banco: rotas e políticas são um arquivo declarativo, renderizado no Secret `kong-declarative-config`, versionado aqui. Ele valida o JWT (RS256, só com a chave pública; lê o token do cookie `fiap_session` ou do cabeçalho `Authorization`) em toda rota `/api/*`, exceto `/api/users/{config,register,login}` e `/api/payments/webhooks`, e então roteia ao serviço certo; os serviços continuam validando o token por conta própria. Também aplica limite de requisições por IP e um id de correlação. Ver `../documentation/spec/notes.md` 99.
 
 ## Observabilidade — opção A (Prometheus + Grafana)
 
@@ -128,7 +130,7 @@ Toda notificação carrega um **`source`** (`local` ou `lambda`), que as telas d
 
 ```bash
 # local: o padrão, nada a configurar
-helm install fiap-games .
+helm install fiap-games . -f secrets.local.yaml
 
 # lambda (ou both): implante a notifications-function antes (o README dela é o passo a passo), depois
 helm upgrade --install fiap-games . --reset-then-reuse-values \

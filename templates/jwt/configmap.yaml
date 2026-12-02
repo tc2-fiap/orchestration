@@ -7,3 +7,5 @@ data:
   JWT_ISSUER: {{ .Values.jwt.issuer | quote }}
   JWT_AUDIENCE: {{ .Values.jwt.audience | quote }}
   JWT_EXPIRY_MINUTES: {{ .Values.jwt.expiryMinutes | quote }}
+  # PUBLIC key: safe in a ConfigMap, lets every service (and Kong) verify tokens and nobody sign one.
+  JWT_PUBLIC_KEY_PEM: {{ .Values.jwt.publicKeyPem | quote }}
