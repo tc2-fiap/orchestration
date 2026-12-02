@@ -124,6 +124,14 @@ spec:
         runAsNonRoot: true
         runAsUser: 1654
         seccompProfile: { type: RuntimeDefault }
+{{- if .Values.global.appArmorUnconfined }}
+        # Opt-in workaround for hosts whose AppArmor stacks the container runtime's default profile (cri-containerd.apparmor.d//&unconfined,
+        # seen on Ubuntu 26.04 / kernel 7.0 with k3s): the profile denies the signals the .NET runtime sends between its own threads (SIGRTMIN
+        # to suspend the GC), and the process dies with a general protection fault (exit 139). Off by default; seccomp, the read-only root
+        # file system, dropped capabilities and the non-root user stay. See notes.md 103 and 120.
+        appArmorProfile:
+          type: Unconfined
+{{- end }}
       automountServiceAccountToken: false
       containers:
         - name: runner
