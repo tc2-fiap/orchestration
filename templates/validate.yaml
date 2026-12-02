@@ -20,3 +20,6 @@
 {{- fail (printf "\n\nMissing secrets (this chart has no default passwords or keys):\n  - %s\n\nGenerate them once and install with them:\n  scripts/gen-secrets.sh\n  helm install fiap-games . -f secrets.local.yaml\n" (join "\n  - " $missing)) }}
 {{- end }}
 {{- end }}
+{{- if and ((.Values.global.aws).local).enabled (or .Values.aws.bridge.accessKeyId .Values.aws.reader.accessKeyId (.Values.global.aws).queueUrl) }}
+{{- fail "global.aws.local.enabled=true runs the AWS side inside the cluster; do not combine it with real AWS settings (global.aws.queueUrl, aws.bridge.*, aws.reader.*)" }}
+{{- end }}

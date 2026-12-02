@@ -27,6 +27,23 @@ global:
     region: us-east-2
     queueUrl: ""
     notificationsTable: ""
+    # Run the AWS side inside the cluster instead of on AWS: ElasticMQ (SQS), DynamoDB Local and the notifications-function
+    # runner (the same Function code, fed from that queue). Needs no account and no keys; use it with
+    # global.notifications.processor=lambda (or both). Leave false to use real AWS (queueUrl, notificationsTable and aws.* above/below).
+    local:
+      enabled: false
+      queueName: fiap-notifications
+      notificationsTable: fiap-notifications
+      userProjectionsTable: fiap-user-projections
+      sqsUrl: http://elasticmq:9324
+      dynamoUrl: http://dynamodb-local:8000
+
+# Images of the local AWS side (global.aws.local.enabled).
+awsLocal:
+  elasticmqImage: softwaremill/elasticmq-native:latest
+  dynamodbImage: amazon/dynamodb-local:latest
+  runnerImage: ghcr.io/tc2-fiap/notifications-function-local:latest
+  runnerPullPolicy: Always
 
 # AWS access keys for the two IAM users notifications-function's stack creates. Never
 # committed: pass them with --set (or a values file outside the repo). Each user can do

@@ -5,7 +5,8 @@
 #
 #   ./render.sh && docker compose up -d        (or: make up)
 #   open http://localhost                       (frontend; /grafana for the dashboard)
-#   docker compose --profile aws up -d          (+ serverless notifications, needs AWS — see .env.example)
+#   docker compose --profile aws up -d          (+ serverless notifications on real AWS — see .env.example)
+#   make local-aws                              (+ serverless notifications on a local SQS / Lambda / DynamoDB — no account)
 #
 # Not here, because it needs the Kubernetes API: platform-api (the admin System Health page).
 # No secret has a default: `scripts/gen-secrets.sh --compose` writes compose/.env (git-ignored) with random ones
@@ -267,6 +268,7 @@ services:
       Postgres__SearchPath: notifications
       Email__Provider: console
       Dynamo__NotificationsTable: ${NOTIFICATIONS_TABLE:-}
+      Dynamo__ServiceUrl: ${DYNAMO_SERVICE_URL:-}
       Dynamo__Region: ${AWS_REGION:-us-east-2}
       AWS_ACCESS_KEY_ID: ${READER_AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${READER_AWS_SECRET_ACCESS_KEY:-}
@@ -278,7 +280,7 @@ services:
   # Forwards RabbitMQ events to SQS for notifications-function. Only useful when NOTIFICATIONS_PROCESSOR
   # is lambda or both. Left unset, it refuses to start with a message naming the missing setting.
   sqs-bridge:
-    profiles: [aws]
+    profiles: [aws, local-aws]
     image: ghcr.io/tc2-fiap/sqs-bridge:latest
     pull_policy: always
     restart: unless-stopped
@@ -286,11 +288,42 @@ services:
       <<: *rabbit
       ASPNETCORE_ENVIRONMENT: Production
       Sqs__QueueUrl: ${SQS_QUEUE_URL:-}
+      Sqs__ServiceUrl: ${SQS_SERVICE_URL:-}
       Sqs__Region: ${AWS_REGION:-us-east-2}
       AWS_ACCESS_KEY_ID: ${BRIDGE_AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${BRIDGE_AWS_SECRET_ACCESS_KEY:-}
     depends_on:
       rabbitmq: { condition: service_healthy }
+
+  # --- Optional: the AWS side, local (profile "local-aws", `make local-aws`) --------------------------
+  # ElasticMQ plays SQS, DynamoDB Local plays DynamoDB, and the runner plays the Lambda service by feeding the queue to the real
+  # notifications-function code. It creates the queues and the two tables on start. No account, no keys.
+  elasticmq:
+    profiles: [local-aws]
+    image: softwaremill/elasticmq-native:latest
+    restart: unless-stopped
+
+  dynamodb-local:
+    profiles: [local-aws]
+    image: amazon/dynamodb-local:latest
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    restart: unless-stopped
+
+  notifications-function-local:
+    profiles: [local-aws]
+    image: ghcr.io/tc2-fiap/notifications-function-local:latest
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      SQS_ENDPOINT: http://elasticmq:9324
+      DYNAMODB_ENDPOINT: http://dynamodb-local:8000
+      SQS_QUEUE_NAME: fiap-notifications
+      SQS_DLQ_NAME: fiap-notifications-dlq
+      NOTIFICATIONS_TABLE: fiap-notifications
+      USER_PROJECTIONS_TABLE: fiap-user-projections
+      AWS_REGION: us-east-1
+      EMAIL_PROVIDER: console
+    depends_on: [elasticmq, dynamodb-local]
 
 volumes:
   postgres-data:

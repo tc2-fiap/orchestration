@@ -339,6 +339,10 @@ spec:
         - { protocol: TCP, port: 27017 }
         - { protocol: TCP, port: 6379 }
         - { protocol: TCP, port: 8080 }
+{{- if ((.Values.global.aws).local).enabled }}
+        - { protocol: TCP, port: 9324 }   # ElasticMQ (local SQS)
+        - { protocol: TCP, port: 8000 }   # DynamoDB Local
+{{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
