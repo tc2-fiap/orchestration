@@ -126,7 +126,7 @@ One setting, `global.notifications.processor`, decides who handles the welcome a
 | `lambda` | `sqs-bridge` forwards the events to SQS; [`notifications-function`](https://github.com/tc2-fiap/notifications-function) processes them and writes DynamoDB; `notifications-api` only reads it | SQS, DynamoDB and the function: either the local ones (`global.aws.local.enabled=true`) or real AWS (`global.aws.*` / `aws.*`) |
 | `both` | both of the above, so every event shows up twice, once from each processor — for comparing them | the same as `lambda` |
 
-Every notification carries a **`source`** (`local` or `lambda`), which the admin screens show as a badge and a filter, so you can see exactly where each one was processed.
+Every notification carries a **`source`**: `local` (`notifications-api` in the cluster), `lambda` (the function on AWS) or `lambda-local` (the same function on the local stand-in). The admin screens show it as a badge ("Local (cluster)", "AWS Lambda", "Lambda local") and a filter, so you can see exactly where each one was processed.
 
 For `lambda` and `both` the AWS side runs in one of two places. Both give the same result in the admin screens; switching is another `helm upgrade`.
 
@@ -174,7 +174,7 @@ The two key pairs belong to two different IAM users with one permission each (th
 
 `local` is the default: `helm install fiap-games . -f secrets.local.yaml` with nothing else set. Switching is just another `helm upgrade` with a different value: `sqs-bridge` and the AWS Secret only exist in `lambda`/`both`, and `notifications-api` connects to Postgres only in `local`/`both`. Use `--reset-then-reuse-values` (not `--reuse-values`) so new chart defaults are merged in; the plain flag ignores a value the chart gained since the last install. A cluster created before the local flow came back needs the `notifications` role in Postgres (its init script only runs on the first start of the database): either recreate the Postgres volume or create the role by hand with the same statements as `templates/postgres/configmap-init.yaml`.
 
-`scripts/smoke.sh` checks the processor you expect: `EXPECT_NOTIFICATIONS=local|lambda|both scripts/smoke.sh <url>` (`1` means `lambda`) looks for the purchase and welcome notifications with that `source`. Without it the script runs 50 checks; with `EXPECT_NOTIFICATIONS=lambda` it runs 52 (the two notification checks are added). See `../documentation/spec/notes.md` 102 and 106.
+`scripts/smoke.sh` checks the processor you expect: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh <url>` looks for the purchase and welcome notifications with that `source` (`lambda` is real AWS, `lambda-local` the local stand-in, `both` is `local` + `lambda`, `both-local` is `local` + `lambda-local`; `1` means `lambda`). Without it the script runs 50 checks; with `EXPECT_NOTIFICATIONS=lambda-local` it runs 52 (the two notification checks are added). See `../documentation/spec/notes.md` 102 and 106.
 
 ## Renaming the namespace
 

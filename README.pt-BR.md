@@ -126,7 +126,7 @@ Uma única configuração, `global.notifications.processor`, decide quem trata a
 | `lambda` | o `sqs-bridge` encaminha os eventos para a SQS; a [`notifications-function`](https://github.com/tc2-fiap/notifications-function) os processa e escreve no DynamoDB; o `notifications-api` só lê | SQS, DynamoDB e a função: os locais (`global.aws.local.enabled=true`) ou a AWS real (`global.aws.*` / `aws.*`) |
 | `both` | os dois acima, então cada evento aparece duas vezes, uma de cada processador — para compará-los | o mesmo que `lambda` |
 
-Toda notificação carrega um **`source`** (`local` ou `lambda`), que as telas do admin mostram como selo e como filtro, para você ver exatamente onde cada uma foi processada.
+Toda notificação carrega um **`source`**: `local` (o `notifications-api` no cluster), `lambda` (a função na AWS) ou `lambda-local` (a mesma função no runner local). As telas do admin mostram o selo ("Local (cluster)", "AWS Lambda", "Lambda local") e um filtro, para você ver exatamente onde cada uma foi processada.
 
 Em `lambda` e `both`, o lado da AWS roda em um de dois lugares. Os dois dão o mesmo resultado nas telas do admin; trocar é só outro `helm upgrade`.
 
@@ -174,7 +174,7 @@ Os dois pares de chaves pertencem a dois usuários IAM diferentes, com uma permi
 
 `local` é o padrão: `helm install fiap-games . -f secrets.local.yaml` sem mais nada. Trocar de modo é só outro `helm upgrade` com outro valor: o `sqs-bridge` e o Secret da AWS só existem em `lambda`/`both`, e o `notifications-api` só conecta no Postgres em `local`/`both`. Use `--reset-then-reuse-values` (não `--reuse-values`) para que os novos padrões do chart sejam incorporados; a opção simples ignora um valor que o chart ganhou depois da última instalação. Um cluster criado antes de o fluxo local voltar precisa da role `notifications` no Postgres (o script de init só roda na primeira subida do banco): recrie o volume do Postgres ou crie a role à mão com os mesmos comandos de `templates/postgres/configmap-init.yaml`.
 
-O `scripts/smoke.sh` confere o processador esperado: `EXPECT_NOTIFICATIONS=local|lambda|both scripts/smoke.sh <url>` (`1` significa `lambda`) procura as notificações de compra e de boas-vindas com aquele `source`. Sem a variável o script roda 50 checagens; com `EXPECT_NOTIFICATIONS=lambda` roda 52 (entram as duas checagens de notificação). Veja `../documentation/spec/notes.md` 102 e 106.
+O `scripts/smoke.sh` confere o processador esperado: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh <url>` procura as notificações de compra e de boas-vindas com aquele `source` (`lambda` é a AWS real, `lambda-local` o runner local, `both` é `local` + `lambda` e `both-local` é `local` + `lambda-local`; `1` significa `lambda`). Sem a variável o script roda 50 checagens; com `EXPECT_NOTIFICATIONS=lambda-local` roda 52 (entram as duas checagens de notificação). Veja `../documentation/spec/notes.md` 102 e 106.
 
 ## Renomeando o namespace
 
