@@ -138,7 +138,7 @@ helm upgrade --install fiap-games . -f secrets.local.yaml --reset-then-reuse-val
   --set global.aws.local.enabled=true
 ```
 
-The chart then starts three more pods (`templates/aws/local.yaml`): `elasticmq` (SQS), `dynamodb-local` (DynamoDB, in memory) and `notifications-function-local`, the runner of [`notifications-function`](https://github.com/tc2-fiap/notifications-function), which creates the queue, the dead-letter queue and the two tables on start and feeds the queue to the real function code. `sqs-bridge` and `notifications-api` get the emulators' URLs through their ConfigMaps (`Sqs__ServiceUrl`, `Dynamo__ServiceUrl`); the AWS Secret holds a placeholder `local` key pair. NetworkPolicies for the three pods are part of the template.
+The chart then starts three more pods (`templates/aws/local.yaml`): `elasticmq` (SQS), `dynamodb-local` (DynamoDB, in memory) and `notifications-function-local`, the runner of [`notifications-function`](https://github.com/tc2-fiap/notifications-function), which creates the queue, the dead-letter queue and the two tables on start and feeds the queue to the real function code. `sqs-bridge` and `notifications-api` get the emulators' URLs through their ConfigMaps (`Sqs__ServiceUrl`, `DynamoLocal__ServiceUrl`); the AWS Secret holds a placeholder `local` key pair. NetworkPolicies for the three pods are part of the template.
 
 | Value | Default | Meaning |
 |---|---|---|
@@ -152,7 +152,19 @@ The chart then starts three more pods (`templates/aws/local.yaml`): `elasticmq` 
 | `awsLocal.dynamodbImage` | `amazon/dynamodb-local:latest` | |
 | `awsLocal.runnerImage` | `ghcr.io/tc2-fiap/notifications-function-local:latest` | |
 
-`global.aws.local.enabled` cannot be combined with real AWS settings (`global.aws.queueUrl`, `aws.bridge.*`, `aws.reader.*`): the chart refuses to render. Docker Compose has the same thing as `make -C compose local-aws`.
+The local stack starts whenever `global.aws.local.enabled=true`, whatever the processor, and may coexist with the real AWS settings (`global.aws.queueUrl`, `global.aws.notificationsTable`, `aws.*`). Docker Compose has the same thing as `make -C compose local-aws`.
+
+### Where new notifications go, and what the admin screen lists
+
+Two separate settings. `global.notifications.processor` (`local`, `lambda` or `both`) says who processes, and `global.notifications.lambdaTarget` says which Lambda variant receives the new notifications:
+
+| `global.notifications.lambdaTarget` | The `sqs-bridge` sends to |
+|---|---|
+| `auto` (default) | the local queue when `global.aws.local.enabled=true` and no `global.aws.queueUrl` is set; otherwise the real queue |
+| `aws` | the real queue (`global.aws.queueUrl`, `aws.bridge.*`) |
+| `local` | ElasticMQ (needs `global.aws.local.enabled=true`; the chart refuses otherwise) |
+
+What the admin screen can **list** does not depend on either setting. `notifications-api` reads every source that is configured, and each has its own tab: PostgreSQL (`local`, always), DynamoDB Local (`lambda-local`, with `global.aws.local.enabled=true`) and DynamoDB on AWS (`lambda`, with `global.aws.notificationsTable` and `aws.reader.*`). A source that is not configured or cannot be read says why on its tab; one that no longer receives new notifications keeps its history.
 
 ### `lambda` on real AWS
 
@@ -172,9 +184,9 @@ The two key pairs belong to two different IAM users with one permission each (th
 
 ### Switching and checking
 
-`local` is the default: `helm install fiap-games . -f secrets.local.yaml` with nothing else set. Switching is just another `helm upgrade` with a different value: `sqs-bridge` and the AWS Secret only exist in `lambda`/`both`, and `notifications-api` connects to Postgres only in `local`/`both`. Use `--reset-then-reuse-values` (not `--reuse-values`) so new chart defaults are merged in; the plain flag ignores a value the chart gained since the last install. A cluster created before the local flow came back needs the `notifications` role in Postgres (its init script only runs on the first start of the database): either recreate the Postgres volume or create the role by hand with the same statements as `templates/postgres/configmap-init.yaml`.
+`local` is the default: `helm install fiap-games . -f secrets.local.yaml` with nothing else set. Switching is just another `helm upgrade` with a different value: `sqs-bridge` only exists in `lambda`/`both`, and `notifications-api` reads Postgres in every mode (it writes to it only in `local`/`both`). After a `helm upgrade` that changes ConfigMaps or Secrets, restart the pods that read them (`kubectl -n fiap-games rollout restart deploy/sqs-bridge deploy/notifications-api`): Kubernetes does not. Use `--reset-then-reuse-values` (not `--reuse-values`) so new chart defaults are merged in; the plain flag ignores a value the chart gained since the last install. A cluster created before the local flow came back needs the `notifications` role in Postgres (its init script only runs on the first start of the database): either recreate the Postgres volume or create the role by hand with the same statements as `templates/postgres/configmap-init.yaml`.
 
-`scripts/smoke.sh` checks the processor you expect: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh <url>` looks for the purchase and welcome notifications with that `source` (`lambda` is real AWS, `lambda-local` the local stand-in, `both` is `local` + `lambda`, `both-local` is `local` + `lambda-local`; `1` means `lambda`). Without it the script runs 50 checks; with `EXPECT_NOTIFICATIONS=lambda-local` it runs 52 (the two notification checks are added). See `../documentation/spec/notes.md` 102 and 106.
+`scripts/smoke.sh` checks the processor you expect: `EXPECT_NOTIFICATIONS=local|lambda|lambda-local|both|both-local scripts/smoke.sh <url>` looks for the purchase and welcome notifications with that `source` (`lambda` is real AWS, `lambda-local` the local stand-in, `both` is `local` + `lambda`, `both-local` is `local` + `lambda-local`; `1` means `lambda`). Without it the script runs 50 checks; with `EXPECT_NOTIFICATIONS=lambda-local` it runs 52 (the two notification checks are added). The *Notification sources* step lists the three sources and, with `EXPECT_NOTIFICATIONS`, also checks that the expected one is available, receiving new notifications and carrying the right `origin`. See `../documentation/spec/notes.md` 102 and 106.
 
 ## Renaming the namespace
 
