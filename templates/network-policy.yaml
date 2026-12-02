@@ -88,6 +88,32 @@ spec:
         - protocol: TCP
           port: 8080
 ---
+# catalog-api asks orders-api whether a reviewer bought the game, and users-api for reviewers' masked names (both
+# with the reviewer's own token, notes.md 108). That is the reverse of the arrow above, so it needs its own rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-catalog-to-orders-and-users
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - orders-api
+          - users-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: catalog-api
+      ports:
+        - protocol: TCP
+          port: 8080
+---
 # Only the Postgres-backed services (including their wait-for-postgres init container,
 # which shares the pod's own label) may reach Postgres. notifications-api is on the list for
 # its local flow (global.notifications.processor local or both); in lambda mode it simply

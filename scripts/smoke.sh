@@ -8,7 +8,9 @@
 # It goes through Kong only (the single entry point), exactly like a browser would, and covers:
 # the gateway's JWT rules, the catalog (Postgres + Redis), reviews (MongoDB), observability
 # (Prometheus scraping, Grafana dashboard) and the event-driven purchase flow (RabbitMQ): a fresh
-# user registers, buys a game, and the order must reach Paid on its own. Needs only bash and curl.
+# user registers, buys a game, and the order must reach Paid on its own. Then, as the web app uses reviews: the
+# "bought it" tag, masked author names, the async rating average, sort/filter by rating and admin moderation.
+# Needs only bash and curl.
 set -uo pipefail
 
 BASE="${1:-http://localhost}"
@@ -96,6 +98,70 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
     done
     check "order settles on its own and is Paid (payment event crossed RabbitMQ)" Paid "$status"
     case "$(body "${UA[@]}" "$BASE/api/library")" in *"$GAME_ID"*) ok "the game appears in the user's library";; *) bad "game missing from the library";; esac
+
+    # Reviews as the web app uses them: the "bought it" tag, reviewers' names from users-api, the average that is
+    # recomputed by an event, sorting/filtering the catalog by rating, and admin moderation (notes.md 108).
+    step "Reviews: purchase tag, author names, async average, rating sort and filter, moderation"
+    R="$BASE/api/catalog/$GAME_ID/reviews"
+    # There is no GET /mine: the list leads with the viewer's own review, so "mine" is the first object of the list.
+    ADMIN_AUTH_HEADER="Authorization: Bearer $ADMIN_TOKEN"; USER_AUTH_HEADER="Authorization: Bearer $TOKEN"
+    first_review_of() { body -H "$1" "$2?pageSize=100" | sed 's/},{/}\n{/g' | head -1; }
+    # A second, uninvolved player: what everyone else sees (the author, unlike them, still sees their own removed review).
+    EMAIL_B="smoke-b-$(date +%s)-$RANDOM@example.com"
+    code -X POST -H 'Content-Type: application/json' -d "{\"name\":\"Other Player\",\"email\":\"$EMAIL_B\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/register" >/dev/null
+    TOKEN_B="$(body -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL_B\",\"password\":\"$PASSWORD\"}" "$BASE/api/users/login" | json_str accessToken)"
+    UB=(-H "Authorization: Bearer $TOKEN_B")
+    MINE="$(body -X PUT "${UA[@]}" -H 'Content-Type: application/json' -d '{"rating":3,"comment":"bought it, it is fine"}' "$R/mine")"
+    REVIEW_ID="$(printf '%s' "$MINE" | json_str id)"
+    case "$MINE" in *'"purchased":true'*) ok "the buyer's review is tagged as bought (orders-api confirmed the Paid order)";; *) bad "buyer's review not tagged bought: $MINE";; esac
+    # Whether the admin bought this game depends on what was done by hand on the cluster, so only require that orders-api
+    # answered (true or false, not unknown). The "not bought" case is proven below with a fresh user.
+    case "$(first_review_of "$ADMIN_AUTH_HEADER" "$R")" in *'"purchased":false'*|*'"purchased":true'*) ok "the admin's review (first in their own list) carries a definite bought / not bought tag";; *) bad "admin review has no definite purchase tag (orders-api did not answer?)";; esac
+    LIST="$(body "${UA[@]}" "$R?pageSize=100")"
+    case "$LIST" in *'"authorName":"Smoke T."'*) ok "the author's name comes from users-api, masked (first name + initial)";; *) bad "no masked author name in the list";; esac
+    case "$LIST" in *"$EMAIL"*|*'@example.com'*) bad "an e-mail leaked into the reviews list";; *) ok "no e-mail appears in the reviews list";; esac
+    summary_count() { body "${UA[@]}" "$R/summary" | sed -n 's/.*"reviewCount":\([0-9]*\).*/\1/p'; }
+    game_count()    { body "${UA[@]}" "$BASE/api/catalog/$GAME_ID" | sed -n 's/.*"ratingCount":\([0-9]*\).*/\1/p'; }
+    caught_up=""
+    for _ in $(seq 1 15); do   # the event is asynchronous: the game's own count must catch up with the reviews
+      [ -n "$(summary_count)" ] && [ "$(summary_count)" = "$(game_count)" ] && { caught_up=1; break; }; sleep 2
+    done
+    [ -n "$caught_up" ] && ok "the game's rating count caught up with the reviews (the review event recomputed it)" || bad "game ratingCount ($(game_count)) never matched the summary ($(summary_count))"
+    # (the list is one JSON line: take the FIRST ratingCount, i.e. the top item, not the greedy last one)
+    FIRST_COUNT="$(body "${UA[@]}" "$BASE/api/catalog?sortBy=rating&sortDir=desc&pageSize=100" | grep -o '"ratingCount":[0-9]*' | head -1 | grep -o '[0-9]*$')"
+    [ "${FIRST_COUNT:-0}" -gt 0 ] && ok "sorting by rating (best first) puts a rated game on top" || bad "rating sort did not put a rated game first (ratingCount=$FIRST_COUNT)"
+    case "$(body "${UA[@]}" "$BASE/api/catalog?minRating=1&pageSize=100")" in *'"ratingCount":0'*) bad "minRating=1 still lists an unrated game";; *'"id":'*) ok "minRating=1 lists only rated games";; *) bad "minRating=1 returned nothing";; esac
+    case "$(body "${UA[@]}" "$BASE/api/catalog?minRating=6&pageSize=100")" in *'"totalCount":0'*) ok "minRating=6 (above any possible average) lists nothing";; *) bad "minRating=6 returned games";; esac
+    check "a player cannot moderate a review → 403" 403 "$(code -X DELETE "${UA[@]}" -H 'Content-Type: application/json' -d '{"reasonCode":"Spam","note":"x"}' "$R/$REVIEW_ID")"
+    check "an admin needs a reason to remove a review → 400" 400 "$(code -X DELETE "${AUTH[@]}" -H 'Content-Type: application/json' -d '{"reasonCode":"Spam"}' "$R/$REVIEW_ID")"
+    BEFORE="$(summary_count)"
+    check "an admin removes the review with a criterion and a reason → 200" 200 "$(code -X DELETE "${AUTH[@]}" -H 'Content-Type: application/json' -d '{"reasonCode":"Spam","note":"smoke test moderation"}' "$R/$REVIEW_ID")"
+    MOD="$(first_review_of "$USER_AUTH_HEADER" "$R")"
+    case "$MOD" in *'"status":"Removed"'*'"reasonCode":"Spam"'*) ok "the author still sees their review first in the list, removed, with the criterion";; *) bad "author does not see the moderation: $MOD";; esac
+    check "the author cannot edit a removed review → 409" 409 "$(code -X PUT "${UA[@]}" -H 'Content-Type: application/json' -d '{"rating":5,"comment":"trying again"}' "$R/mine")"
+    check "the author cannot delete a removed review → 409" 409 "$(code -X DELETE "${UA[@]}" "$R/mine")"
+    case "$(body "${UB[@]}" "$R?pageSize=100")" in *"$REVIEW_ID"*) bad "a removed review is still in the public list";; *) ok "a removed review is gone from everyone else's list";; esac
+    [ "$(summary_count)" = "$((BEFORE - 1))" ] && ok "and it no longer counts in the summary" || bad "summary count did not drop ($BEFORE -> $(summary_count))"
+    check "an admin restores it → 200" 200 "$(code -X POST "${AUTH[@]}" "$R/$REVIEW_ID/restore")"
+    check "after the restore the author can edit again → 200" 200 "$(code -X PUT "${UA[@]}" -H 'Content-Type: application/json' -d '{"rating":4,"comment":"edited after the restore"}' "$R/mine")"
+
+    # Reviewing BEFORE buying, then buying: the tag on that review must flip from "not bought" to "bought" (notes.md 109).
+    GAME2_ID="$(printf '%s' "$CATALOG" | grep -o '"id":"[^"]*"' | sed -n 2p | sed 's/"id":"\([^"]*\)"/\1/')"
+    if [ -n "$GAME2_ID" ] && [ "$GAME2_ID" != "$GAME_ID" ]; then
+      R2="$BASE/api/catalog/$GAME2_ID/reviews"
+      case "$(body -X PUT "${UA[@]}" -H 'Content-Type: application/json' -d '{"rating":2,"comment":"reviewed before buying"}' "$R2/mine")" in
+        *'"purchased":false'*) ok "a review written before buying is tagged not bought";; *) bad "review before buying was not tagged false";; esac
+      ORDER2="$(body -X POST "${UA[@]}" -H 'Content-Type: application/json' -d "{\"gameIds\":[\"$GAME2_ID\"]}" "$BASE/api/orders")"
+      ORDER2_ID="$(printf '%s' "$ORDER2" | json_str id)"
+      status2=""
+      for _ in $(seq 1 30); do status2="$(body "${UA[@]}" "$BASE/api/orders/$ORDER2_ID" | json_str status)"; [ "$status2" = "Paid" ] || [ "$status2" = "Failed" ] && break; sleep 2; done
+      check "the second order settles as Paid" Paid "$status2"
+      flipped=""
+      for _ in $(seq 1 15); do   # OrderPaidEvent is asynchronous too
+        case "$(first_review_of "$USER_AUTH_HEADER" "$R2")" in *'"purchased":true'*) flipped=1; break;; esac; sleep 2
+      done
+      [ -n "$flipped" ] && ok "after buying, the existing review turned from not bought to bought (OrderPaidEvent)" || bad "the review is still not tagged bought after the purchase"
+    fi
 
     # Optional: the notifications chain. EXPECT_NOTIFICATIONS says which processor must have handled the
     # purchase and the registration: local (notifications-api itself, stored in Postgres), lambda

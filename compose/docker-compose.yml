@@ -190,6 +190,8 @@ services:
       Quotation__FrankfurterBaseUrl: https://api.frankfurter.dev
       Quotation__ExchangeRateApiBaseUrl: https://open.er-api.com
       Quotation__CacheTtlMinutes: "60"
+      Orders__BaseUrl: http://orders-api:8080
+      Users__BaseUrl: http://users-api:8080
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
