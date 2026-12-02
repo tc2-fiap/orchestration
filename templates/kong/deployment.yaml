@@ -33,6 +33,9 @@ spec:
           operator: Equal
           effect: NoSchedule
 {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: kong
           image: {{ .Values.kong.image }}
@@ -45,6 +48,9 @@ spec:
             - name: status
               containerPort: 8100
           env:
+            # Do not send "Server: kong" and "Via" on every response (notes.md 110).
+            - name: KONG_HEADERS
+              value: "off"
             - name: KONG_DATABASE
               value: "off"
             - name: KONG_DECLARATIVE_CONFIG

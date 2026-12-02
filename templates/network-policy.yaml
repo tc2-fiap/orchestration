@@ -286,3 +286,96 @@ spec:
       ports:
         - protocol: TCP
           port: 3000
+---
+# EGRESS. Everything above limits who may reach a pod; this limits where a pod may go, so a compromised service cannot
+# reach the node, the cloud metadata address (169.254.169.254), other namespaces or any private network, and cannot
+# talk to the cluster's other services on ports the application never uses (notes.md 110).
+#   - DNS to the cluster resolver;
+#   - the namespace's own pods, only on the ports the stack uses (Postgres 5432, RabbitMQ 5672, MongoDB 27017,
+#     Redis 6379, the services' own 8080);
+#   - the internet on 443 only (Frankfurter, Google sign-in, the payment providers, AWS SQS and DynamoDB), with every
+#     private range carved out of it.
+# platform-api is left out on purpose: it talks to the Kubernetes API, whose address differs between clusters.
+# frontend only serves static files and needs nothing but DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-apps
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - users-api
+          - catalog-api
+          - orders-api
+          - payments-api
+          - notifications-api
+          - sqs-bridge
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 5672 }
+        - { protocol: TCP, port: 27017 }
+        - { protocol: TCP, port: 6379 }
+        - { protocol: TCP, port: 8080 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# The gateway only forwards to the application pods and to Grafana; the frontend only serves files.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-kong-and-frontend
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - kong
+          - frontend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 3000 }

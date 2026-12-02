@@ -67,6 +67,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 472
         fsGroup: 472
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: grafana
           image: {{ .Values.monitoring.grafana.image }}

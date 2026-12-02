@@ -16,6 +16,9 @@ spec:
         app: rabbitmq
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: rabbitmq
           # No capabilities.drop here: the official rabbitmq image's own

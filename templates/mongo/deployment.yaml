@@ -18,12 +18,14 @@ spec:
         app: mongo
     spec:
       automountServiceAccountToken: false
-{{- if .Values.global.appArmorUnconfined }}
-      # Opt-in workaround for hosts whose AppArmor stacks the container runtime's default profile
-      # (cri-containerd.apparmor.d//&unconfined): there a container cannot even `kill` its own
-      # child process, so this image's root->user switch hangs and the server cannot signal its
-      # own helper processes. See notes.md 103. Off by default: changes nothing elsewhere.
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+{{- if .Values.global.appArmorUnconfined }}
+        # Opt-in workaround for hosts whose AppArmor stacks the container runtime's default profile
+        # (cri-containerd.apparmor.d//&unconfined): there a container cannot even `kill` its own
+        # child process, so this image's root->user switch hangs and the server cannot signal its
+        # own helper processes. See notes.md 103. Off by default: changes nothing elsewhere.
         appArmorProfile:
           type: Unconfined
 {{- end }}

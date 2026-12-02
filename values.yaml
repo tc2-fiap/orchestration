@@ -116,6 +116,11 @@ kong:
   # Per-client-IP request ceiling at the gateway, generous on purpose so a
   # demo or the frontend's own bursts never trip it.
   rateLimitPerMinute: 600
+  # Stricter per-IP ceiling for the three public auth routes (login, register, config): credential guessing and mass
+  # registration. The 15-minute account lockout still applies on top. The security tests and smoke test use a handful.
+  authRateLimitPerMinute: 30
+  # Largest request body Kong accepts, in megabytes. Nothing the app sends comes close to it.
+  maxBodyMegabytes: 1
   # How the gateway is reached from OUTSIDE the cluster. The default suits the kind setup in
   # kind/cluster-config.yaml; every other cluster must pick one of the others:
   #   hostPort      kind: a node labeled ingress-ready publishes host port 80.   -> http://localhost

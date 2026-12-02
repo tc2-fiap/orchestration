@@ -1,0 +1,9 @@
+# Keeps dependencies, base images and CI actions patched: Dependabot opens a pull request when a new version or a security
+# advisory appears (notes.md 110). Minor and patch updates are grouped to keep the noise down.
+version: 2
+updates:
+  - package-ecosystem: "docker-compose"
+    directory: "/compose"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
