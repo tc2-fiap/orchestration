@@ -311,7 +311,12 @@ services:
   dynamodb-local:
     profiles: [local-aws]
     image: amazon/dynamodb-local:latest
-    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    # On a volume, so what the local Lambda processed survives a restart. Root, because a new named volume is root-owned and
+    # this is a development stand-in.
+    user: "0:0"
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    volumes:
+      - dynamodb-local-data:/home/dynamodblocal/data
     restart: unless-stopped
 
   notifications-function-local:
@@ -332,6 +337,7 @@ services:
     depends_on: [elasticmq, dynamodb-local]
 
 volumes:
+  dynamodb-local-data:
   postgres-data:
   rabbitmq-data:
   mongo-data:

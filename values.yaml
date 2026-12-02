@@ -48,6 +48,8 @@ global:
 awsLocal:
   elasticmqImage: softwaremill/elasticmq-native:latest
   dynamodbImage: amazon/dynamodb-local:latest
+  # Volume of DynamoDB Local: the notifications processed by the local Lambda survive a restart of its pod.
+  dynamodbStorage: 1Gi
   runnerImage: ghcr.io/tc2-fiap/notifications-function-local:latest
   runnerPullPolicy: Always
 

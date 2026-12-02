@@ -50,6 +50,9 @@ metadata:
   labels: { app: dynamodb-local }
 spec:
   replicas: 1
+  # One pod at a time on the volume: two DynamoDB Local processes must never open the same database file.
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: dynamodb-local }
   template:
@@ -57,11 +60,17 @@ spec:
       labels: { app: dynamodb-local }
     spec:
       automountServiceAccountToken: false
+      # The image runs as uid 1000 (dynamodblocal); fsGroup makes the volume writable for it.
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: dynamodb-local
           image: {{ .Values.awsLocal.dynamodbImage | quote }}
-          # In memory, shared database: every client sees the same tables whatever credentials it presents.
-          args: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+          # Shared database (every client sees the same tables whatever credentials it presents), kept on a volume so what the local
+          # Lambda processed survives a restart of this pod.
+          args: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+          volumeMounts:
+            - { name: data, mountPath: /home/dynamodblocal/data }
           ports:
             - containerPort: 8000
           resources:
@@ -70,6 +79,21 @@ spec:
           readinessProbe:
             tcpSocket: { port: 8000 }
             periodSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: dynamodb-local-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dynamodb-local-data
+  namespace: {{ .Values.global.namespace }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: {{ .Values.awsLocal.dynamodbStorage }}
 ---
 apiVersion: v1
 kind: Service
