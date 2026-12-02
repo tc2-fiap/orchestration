@@ -323,6 +323,7 @@ services:
       USER_PROJECTIONS_TABLE: fiap-user-projections
       AWS_REGION: us-east-2
       EMAIL_PROVIDER: console
+      NOTIFICATION_SOURCE: lambda-local   # shown in the admin screen, to tell this stand-in from the Lambda on AWS
     depends_on: [elasticmq, dynamodb-local]
 
 volumes:

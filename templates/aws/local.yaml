@@ -119,6 +119,8 @@ spec:
             - { name: USER_PROJECTIONS_TABLE, value: {{ $local.userProjectionsTable | quote }} }
             - { name: AWS_REGION, value: {{ (.Values.global.aws).region | default "us-east-2" | quote }} }
             - { name: EMAIL_PROVIDER, value: "console" }
+            # What the function writes in each row's Source, so the admin screen tells this stand-in from the Lambda on AWS.
+            - { name: NOTIFICATION_SOURCE, value: "lambda-local" }
           resources:
             requests: { cpu: 50m, memory: 96Mi }
             limits: { cpu: 300m, memory: 256Mi }

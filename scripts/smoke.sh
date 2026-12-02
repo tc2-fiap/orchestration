@@ -177,15 +177,18 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
     fi
 
     # Optional: the notifications chain. EXPECT_NOTIFICATIONS says which processor must have handled the
-    # purchase and the registration: local (notifications-api itself, stored in Postgres), lambda
-    # (sqs-bridge -> SQS -> Lambda -> DynamoDB) or both; "1" is kept as an alias for lambda. Each
-    # notification carries a "source" ("local" | "lambda"), which is what is checked here, together with
+    # purchase and the registration: local (notifications-api itself, stored in Postgres), lambda (sqs-bridge ->
+    # SQS -> Lambda -> DynamoDB, all on AWS), lambda-local (the same chain on the local ElasticMQ / runner / DynamoDB
+    # Local), or both (local + lambda) / both-local (local + lambda-local); "1" is kept as an alias for lambda. Each
+    # notification carries a "source" ("local" | "lambda" | "lambda-local"), which is what is checked here, together with
     # the order id (purchase) or the fresh user's e-mail (welcome). With EmailProvider=console the e-mail
     # itself only goes to the logs; what is proven is that it was processed, recorded and readable.
     case "${EXPECT_NOTIFICATIONS:-0}" in
       1|lambda) SOURCES="lambda" ;;
       local)    SOURCES="local" ;;
+      lambda-local) SOURCES="lambda-local" ;;
       both)     SOURCES="local lambda" ;;
+      both-local) SOURCES="local lambda-local" ;;
       *)        SOURCES="" ;;
     esac
     if [ -n "$SOURCES" ]; then
