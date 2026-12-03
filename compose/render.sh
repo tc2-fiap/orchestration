@@ -54,7 +54,7 @@ extract "$PROM_YAML" prometheus.yml > "$OUT/prometheus.yml"
 GRAFANA_YAML="$(helm_template templates/monitoring/grafana.yaml)"
 extract "$GRAFANA_YAML" datasource.yaml > "$OUT/grafana/provisioning/datasources/datasource.yaml"
 extract "$GRAFANA_YAML" dashboards.yaml > "$OUT/grafana/provisioning/dashboards/dashboards.yaml"
-cp files/dashboards/fiap-games-http.json "$OUT/grafana/dashboards/fiap-games-http.json"
+cp files/dashboards/*.json "$OUT/grafana/dashboards/"
 
 for f in kong.yml prometheus.yml grafana/provisioning/datasources/datasource.yaml grafana/provisioning/dashboards/dashboards.yaml; do
   [ -s "$OUT/$f" ] || { echo "render failed: $OUT/$f is empty" >&2; exit 1; }

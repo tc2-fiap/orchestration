@@ -223,7 +223,7 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# Prometheus scrapes /metrics on exactly the two instrumented services. Kong
+# Prometheus scrapes /metrics on exactly the instrumented services. Kong
 # has no route to /metrics, so this is the only way in.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -238,6 +238,9 @@ spec:
         values:
           - users-api
           - catalog-api
+          - orders-api
+          - payments-api
+          - notifications-api
   policyTypes:
     - Ingress
   ingress:
@@ -248,6 +251,27 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+---
+# Prometheus also scrapes Kong's metrics on its status port (the proxy ports stay public, this one does not).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-kong
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: kong
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8100
 ---
 # Grafana queries Prometheus; nothing else does.
 apiVersion: networking.k8s.io/v1

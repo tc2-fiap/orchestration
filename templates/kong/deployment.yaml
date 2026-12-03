@@ -155,3 +155,19 @@ spec:
       nodePort: {{ .Values.kong.tls.nodePort }}
       {{- end }}
     {{- end }}
+---
+# Kong's metrics live on its status port (8100). They get a Service of their own, always ClusterIP: adding the port to
+# the Service above would publish it wherever that one is exposed (NodePort / LoadBalancer). Prometheus scrapes this.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong-metrics
+  namespace: {{ .Values.global.namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: kong
+  ports:
+    - name: status
+      port: 8100
+      targetPort: status

@@ -1,5 +1,6 @@
 # Prometheus (observability option A). Scrapes the /metrics endpoint that
-# prometheus-net exposes on users-api and catalog-api. Static targets, so no
+# prometheus-net exposes on users-api, catalog-api, orders-api, payments-api and notifications-api (platform-api owns the
+# cluster RBAC and sqs-bridge has no HTTP endpoint, so neither is scraped). Static targets, so no
 # Kubernetes RBAC is needed -- the cluster-wide read access a service-discovery
 # setup would require is deliberately avoided (platform-api is the system's
 # only RBAC, notes.md 75).
@@ -20,3 +21,17 @@ data:
       - job_name: catalog-api
         static_configs:
           - targets: ["catalog-api:8080"]
+      - job_name: orders-api
+        static_configs:
+          - targets: ["orders-api:8080"]
+      - job_name: payments-api
+        static_configs:
+          - targets: ["payments-api:8080"]
+      - job_name: notifications-api
+        static_configs:
+          - targets: ["notifications-api:8080"]
+      # The gateway's own metrics (every route and service), from Kong's status listener.
+      - job_name: kong
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["kong-metrics:8100"]

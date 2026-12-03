@@ -87,12 +87,26 @@ case "$METRICS" in *http_request_duration_seconds*) bad "/metrics is reachable t
 check "Grafana answers under /grafana" 200 "$(code "$BASE/grafana/api/health")"
 GAUTH=(-u "$GRAFANA_USER:$GRAFANA_PASSWORD")
 case "$(body "${GAUTH[@]}" "$BASE/grafana/api/search?query=FIAP")" in *"FIAP Games"*) ok "dashboard 'FIAP Games — HTTP' is provisioned";; *) bad "dashboard not found in Grafana";; esac
-up=0
+# Prometheus scrapes the gateway and the five instrumented services (users, catalog, orders, payments, notifications).
+EXPECT_SCRAPE_TARGETS="${EXPECT_SCRAPE_TARGETS:-6}"
+up=0; down=0
 for _ in $(seq 1 12); do   # Prometheus scrapes every 5s; give it a moment after startup
-  up="$(body "${GAUTH[@]}" "$BASE/grafana/api/datasources/proxy/uid/prometheus/api/v1/targets" | grep -o '"health":"up"' | wc -l)"
-  [ "$up" -ge 2 ] && break; sleep 5
+  targets="$(body "${GAUTH[@]}" "$BASE/grafana/api/datasources/proxy/uid/prometheus/api/v1/targets")"
+  up="$(printf '%s' "$targets" | grep -o '"health":"up"' | wc -l)"; down="$(printf '%s' "$targets" | grep -o '"health":"down"' | wc -l)"
+  [ "$up" -ge "$EXPECT_SCRAPE_TARGETS" ] && [ "$down" -eq 0 ] && break; sleep 5
 done
-[ "$up" -ge 2 ] && ok "Prometheus is scraping users-api and catalog-api ($up targets up)" || bad "Prometheus targets up: $up (expected 2)"
+[ "$up" -ge "$EXPECT_SCRAPE_TARGETS" ] && [ "$down" -eq 0 ] && ok "Prometheus is scraping the gateway and the services ($up targets up, none down)" || bad "Prometheus targets: $up up, $down down (expected $EXPECT_SCRAPE_TARGETS up)"
+leak=""
+for svc in users catalog orders payments notifications; do
+  case "$(body "$BASE/api/$svc/metrics")" in *http_request_duration_seconds*|*fiapgames_*) leak="$leak $svc";; esac
+done
+[ -z "$leak" ] && ok "no service's /metrics is reachable through the gateway" || bad "/metrics reachable through the gateway for:$leak"
+for uid in fiap-games-http fiap-games-gateway fiap-games-runtime fiap-games-business; do
+  case "$(body "${GAUTH[@]}" "$BASE/grafana/api/dashboards/uid/$uid")" in *'"uid":"'$uid'"'*) ok "dashboard '$uid' is provisioned";; *) bad "dashboard '$uid' is missing";; esac
+done
+prom() { # PromQL -> first sample value ("" when there is none)
+  body "${GAUTH[@]}" -G "$BASE/grafana/api/datasources/proxy/uid/prometheus/api/v1/query" --data-urlencode "query=$1" | sed -n 's/.*"value":\[[0-9.]*,"\([0-9.eE+-]*\)"\].*/\1/p' | head -1
+}
 
 step "Event-driven purchase flow (RabbitMQ): register → order → payment → Paid"
 EMAIL="smoke-$(date +%s)-$RANDOM@example.com"; PASSWORD='Smoke-Test-2026!xyz'
@@ -224,6 +238,26 @@ if [ -n "$TOKEN" ] && [ -n "$GAME_ID" ]; then
         printf '%s' "$rows" | grep -qF "\"origin\":\"$want_origin\"" && ok "rows of '$src' carry origin '$want_origin'" || bad "no row of '$src' with origin '$want_origin'"
       done
     fi
+
+    # What the purchase above did must show up in Prometheus (the services count it; Prometheus scrapes every 5 s).
+    step "Business metrics (the purchase above, as Prometheus sees it)"
+    expect_metric() { # description, PromQL, minimum
+      local v=""
+      for _ in $(seq 1 12); do
+        v="$(prom "$2")"
+        [ -n "$v" ] && awk -v a="$v" -v m="$3" 'BEGIN{exit !(a+0>=m+0)}' && { ok "$1 (= $v)"; return; }
+        sleep 5
+      done
+      bad "$1: got '${v:-no series}', expected at least $3"
+    }
+    expect_metric "users-api counted the registrations" 'sum(fiapgames_users_registrations_total{result="success"})' 1
+    expect_metric "users-api counted the logins" 'sum(fiapgames_users_logins_total{result="success"})' 1
+    expect_metric "orders-api counted the order" 'sum(fiapgames_orders_created_total)' 1
+    expect_metric "orders-api counted it as paid" 'sum(fiapgames_orders_settled_total{status="paid"})' 1
+    expect_metric "orders-api summed the revenue" 'sum(fiapgames_orders_revenue_brl_total)' 0.01
+    expect_metric "payments-api counted the finalized payment" 'sum(fiapgames_payments_finalized_total)' 1
+    expect_metric "catalog-api counted its cache lookups" 'sum(fiapgames_catalog_cache_requests_total)' 1
+    case " $SOURCES " in *" local "*) expect_metric "notifications-api counted what it processed locally" 'sum(fiapgames_notifications_total)' 1;; esac
   else
     bad "order was not created: $ORDER"
   fi

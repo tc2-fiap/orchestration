@@ -40,8 +40,10 @@ metadata:
   name: grafana-dashboards
   namespace: {{ .Values.global.namespace }}
 data:
-  fiap-games-http.json: |
-{{ .Files.Get "files/dashboards/fiap-games-http.json" | indent 4 }}
+{{- range $path, $_ := .Files.Glob "files/dashboards/*.json" }}
+  {{ base $path }}: |
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -60,7 +62,7 @@ spec:
       labels:
         app: grafana
       annotations:
-        checksum/dashboards: {{ .Files.Get "files/dashboards/fiap-games-http.json" | sha256sum }}
+        checksum/dashboards: {{ (.Files.Glob "files/dashboards/*.json").AsConfig | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -98,6 +100,10 @@ spec:
               value: "false"
             - name: GF_ANALYTICS_CHECK_FOR_UPDATES
               value: "false"
+            # Do not download or update the bundled plugins on every start: nothing here uses them, and doing it under
+            # the CPU limit made /api/health slow enough for the liveness probe to kill the pod before it settled.
+            - name: GF_PLUGINS_PREINSTALL_DISABLED
+              value: "true"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -115,12 +121,15 @@ spec:
               port: 3000
             initialDelaySeconds: 5
             periodSeconds: 5
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /grafana/api/health
               port: 3000
             initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
           volumeMounts:
             - name: data
               mountPath: /var/lib/grafana
