@@ -68,7 +68,7 @@ services:
       retries: 20
 
   mongo:
-    image: mongo:7
+    image: mongo:9
     restart: unless-stopped
     command: ["--wiredTigerCacheSizeGB", "0.25"]
     environment:
